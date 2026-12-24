@@ -1,0 +1,1227 @@
+const $ = (s) => document.querySelector(s),
+  main = $("main"),
+  modal = $("dialog"),
+  paper = $("article");
+let data,
+  u,
+  page = "Dashboard",
+  auth = "login",
+  formAction,
+  record,
+  filters = {},
+  report = "Daily Work";
+const esc = (v) =>
+  String(v ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+const date = (v) =>
+  new Date(v || Date.now()).toLocaleDateString("sv-SE", {
+    timeZone: "Asia/Dhaka",
+  });
+const time = (v) =>
+  new Date(v || Date.now()).toLocaleString("en-GB", { timeZone: "Asia/Dhaka" });
+const roles = [
+  "Network Engineer",
+  "Manager",
+  "GM",
+  "Procurement",
+  "Store Officer",
+  "NMSS",
+  "Admin",
+];
+const title = (k) =>
+  ({
+    qty: "Quantity",
+    id: "Reference",
+    off: "Weekly off days (e.g. Fri Sat)",
+    card: "ID card number",
+    confirm: "Confirm password",
+    current: "Current password",
+    at: "Recorded (Dhaka)",
+    actor: "Recorded by",
+    file: "Attachment",
+    start: "Start",
+    end: "End",
+    note: "Remarks",
+    req: "Requisition",
+    available: "Available",
+  })[k] || k[0].toUpperCase() + k.slice(1);
+const btn = (label, a, id = "", cls = "") =>
+  '<button type="button" class="' +
+  cls +
+  '" data-a="' +
+  a +
+  '" data-id="' +
+  esc(id) +
+  '">' +
+  esc(label) +
+  "</button>";
+const box = (h, v) => '<div class="box"><h3>' + esc(h) + "</h3>" + v + "</div>";
+function field(k, t = "text", v = "", optional = false, label = title(k)) {
+  const attr = ' name="' + k + '" ' + (optional ? "" : "required");
+  return (
+    "<label>" +
+    esc(label) +
+    (Array.isArray(t)
+      ? "<select" +
+        attr +
+        ">" +
+        (optional ? '<option value="">—</option>' : "") +
+        t
+          .map((o) => {
+            const [key, name] = Array.isArray(o) ? o : [o, o];
+            return (
+              '<option value="' +
+              esc(key) +
+              '" ' +
+              (String(key) === String(v) ? "selected" : "") +
+              ">" +
+              esc(name) +
+              "</option>"
+            );
+          })
+          .join("") +
+        "</select>"
+      : t === "area"
+        ? "<textarea" + attr + ">" + esc(v) + "</textarea>"
+        : "<input" +
+          attr +
+          ' type="' +
+          t +
+          '" value="' +
+          esc(v) +
+          '" ' +
+          (t === "password"
+            ? 'minlength="8"'
+            : t === "number"
+              ? 'min="1"'
+              : "") +
+          ">") +
+    "</label>"
+  );
+}
+const f = field,
+  row = (...a) => '<div class="row">' + a.join("") + "</div>",
+  upload = (photo = false, required = false) =>
+    f(
+      "file",
+      "file",
+      "",
+      !required,
+      photo
+        ? "Profile photo · JPG or PNG, 1 MB"
+        : "Attachment · PDF, JPG or PNG, 5 MB",
+    );
+const form = (a, html, label) =>
+  '<form data-action="' +
+  a +
+  '">' +
+  html +
+  "<button>" +
+  esc(label) +
+  "</button></form>";
+const brand = '<div class="brand"><b>⌘</b> BdREN</div>';
+async function api(b) {
+  const r = await fetch("/api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(b),
+  });
+  if (!r.ok) throw Error((await r.json()).error);
+  return b.action === "file" ? r.blob() : r.json();
+}
+const people = () => data.supervisors.map((x) => [x.id, x.name]);
+function login() {
+  const register = auth === "register",
+    forgot = auth === "forgot";
+  const dots = [
+    [30, 163],
+    [110, 95],
+    [175, 155],
+    [253, 76],
+    [339, 123],
+    [436, 38],
+    [495, 140],
+    [585, 80],
+    [391, 189],
+    [210, 213],
+    [80, 208],
+  ];
+  main.innerHTML =
+    '<div class="login"><div class="hero">' +
+    brand +
+    '<div><div class="eyebrow">OPERATIONS PORTAL</div><h1>CampusNet</h1><p>Manage equipment, coordinate campus deliveries and record daily work.</p></div><svg viewBox="0 0 620 240">' +
+    dots
+      .map(([x, y], i) =>
+        dots
+          .slice(i + 1)
+          .map(([a, b]) =>
+            Math.hypot(x - a, y - b) < 193
+              ? '<path d="M' +
+                x +
+                " " +
+                y +
+                "L" +
+                a +
+                " " +
+                b +
+                '" stroke="#57cddd" opacity=".48"/>'
+              : "",
+          )
+          .join(""),
+      )
+      .join("") +
+    dots
+      .map(
+        ([x, y], i) =>
+          '<g transform="translate(' +
+          x +
+          " " +
+          y +
+          ')"><circle r="' +
+          (i % 3 ? 12 : 23) +
+          '" fill="#3ee0ce" opacity=".18"/><circle r="' +
+          (i % 3 ? 4 : 8) +
+          '" fill="#74f4da"/></g>',
+      )
+      .join("") +
+    '</svg><small>Bangladesh Research and Education Network</small></div><div class="auth"><div class="eyebrow">BDREN / CAMPUSNET</div><h1>' +
+    (register
+      ? "Request access"
+      : forgot
+        ? "Forgot password?"
+        : "Welcome back") +
+    "</h1><p>" +
+    (register
+      ? "An administrator will review your profile."
+      : forgot
+        ? "Request a reset from your administrator."
+        : "Sign in to your CampusNet workspace.") +
+    "</p>" +
+    form(
+      auth,
+      (register
+        ? f("name", "text", "", false, "Full name") +
+          row(f("designation"), f("phone")) +
+          upload(true) +
+          f("card", "text", "", true) +
+          f("supervisor", people(), "", true)
+        : "") +
+        f("username") +
+        (register || forgot ? f("email", "email") : "") +
+        (forgot ? "" : f("password", "password")) +
+        (register ? f("confirm", "password") : ""),
+      register
+        ? "Submit registration"
+        : forgot
+          ? "Request reset"
+          : "Sign in  →",
+    ) +
+    (register || forgot
+      ? btn("Back to sign in", "auth", "login", "link")
+      : btn("Forgot password?", "auth", "forgot", "link") +
+        "<hr><footer>New to CampusNet? " +
+        btn("Create account", "auth", "register", "link") +
+        "</footer>") +
+    "</div></div>";
+}
+const linkFile = (id, label = "View file") =>
+  id ? btn(label, "file", id) : "";
+const table = (rows, cols, actions) =>
+  rows.length
+    ? "<table><thead><tr>" +
+      cols.map((k) => "<th>" + esc(title(k)) + "</th>").join("") +
+      (actions ? "<th>Actions</th>" : "") +
+      "</tr></thead><tbody>" +
+      rows
+        .map(
+          (x) =>
+            "<tr>" +
+            cols
+              .map(
+                (k) => "<td>" + esc(k === "at" ? time(x[k]) : x[k]) + "</td>",
+              )
+              .join("") +
+            (actions ? "<td>" + actions(x) + "</td>" : "") +
+            "</tr>",
+        )
+        .join("") +
+      "</tbody></table>"
+    : "<p>No records to display.</p>";
+const reqStatus = (x) =>
+  roles.slice(1, 4).includes(x.status) ? "Pending " + x.status : x.status;
+const requestRows = () =>
+  data.requests.map((x) => ({
+    ...x,
+    reference: "RQ-" + x.id,
+    status: reqStatus(x),
+    items: x.lines
+      .map((l) => l.model + " · " + l.sent + "/" + l.qty + " sent")
+      .join("\n"),
+  }));
+const deliveries = () =>
+  data.deliveries.map((x) => ({
+    ...x,
+    pending: x.qty - x.received,
+    status: x.qty === x.received ? "Received" : "Pending Device Receipt",
+  }));
+const challans = () =>
+  data.challans.map((x) => ({
+    ...x,
+    status: x.signed ? "Challan Received" : "Signed Challan Pending",
+  }));
+const work = () =>
+  data.work.map((x) => ({
+    ...x,
+    hours: (
+      (Date.parse(x.end + "+06:00") - Date.parse(x.start + "+06:00")) /
+      36e5
+    ).toFixed(2),
+    start: x.start.replace("T", " "),
+    end: x.end.replace("T", " "),
+  }));
+const workCols = [
+  "actor",
+  "station",
+  "type",
+  "start",
+  "end",
+  "hours",
+  "title",
+  "description",
+  "status",
+  "warning",
+];
+const workActs = (x) =>
+  btn("History", "workInfo", x.id) +
+  linkFile(x.file) +
+  (u.id === x.owner ? btn("Edit", "work", x.id) : "");
+const reqActs = (x) =>
+  btn("Details", "info", x.id) +
+  linkFile(x.file) +
+  (x.owner === u.id &&
+  ["Draft", "Returned", "Ready for Dispatch"].includes(x.status)
+    ? btn("Revise", "request", x.id)
+    : "") +
+  (x.status === "Pending " + u.role ? btn("Review", "review", x.id) : "") +
+  (["Store Officer", "Admin"].includes(u.role) &&
+  ["Ready for Dispatch", "Partially Dispatched"].includes(x.status)
+    ? btn("Dispatch", "dispatch", x.id)
+    : "");
+const deliveryActs = (x) =>
+  btn("Gate Pass", "gate", x.id) +
+  btn("RQ-" + x.req, "info", x.req) +
+  btn("Issues (" + x.issues.length + ")", "issues", x.id) +
+  (u.role === "NMSS"
+    ? btn("Report issue", "issue", x.id) +
+      (x.pending ? btn("Device Receive", "receive", x.id) : "")
+    : "");
+const challanActs = (x) =>
+  btn("Print / PDF", "print", x.id) +
+  btn("RQ-" + x.req, "info", x.req) +
+  linkFile(x.signed, "Signed copy") +
+  (!x.signed && u.role === "NMSS"
+    ? btn("Submit signed copy", "sign", x.id)
+    : "");
+async function refresh() {
+  data = await api({ action: "view" });
+  u = data.me;
+  render();
+}
+function render() {
+  if (!u) {
+    paper.innerHTML = "";
+    return login();
+  }
+  const admin = u.role === "Admin",
+    store = admin || u.role === "Store Officer",
+    review = roles.slice(1, 4).includes(u.role),
+    engineer = u.role === roles[0];
+  const nav = [
+    "Dashboard",
+    store && "Store Inventory",
+    "Requisitions",
+    (review || admin) && "Approvals",
+    "Deliveries",
+    "Challans",
+    "Daily Work",
+    "Reports",
+    "Workflow Overview",
+    admin && "Administration",
+    "My Profile",
+  ].filter(Boolean);
+  const r = requestRows(),
+    d = deliveries(),
+    c = challans(),
+    w = work();
+  const pending = r.filter((x) =>
+    admin ? x.status.startsWith("Pending ") : x.status === "Pending " + u.role,
+  );
+  const cards = [
+    ...(store
+      ? ["balance", "reserved", "available"].map((k) => [
+          title(k),
+          data.stock.reduce((n, x) => n + x[k], 0),
+          "Store Inventory",
+        ])
+      : []),
+    ...(review || admin
+      ? [["Pending approvals", pending.length, "Approvals"]]
+      : []),
+    [
+      "Awaiting dispatch",
+      r.filter((x) =>
+        ["Ready for Dispatch", "Partially Dispatched"].includes(x.status),
+      ).length,
+      "Requisitions",
+      "ready",
+    ],
+    [
+      "Pending receipts",
+      d.filter((x) => x.pending).length,
+      "Deliveries",
+      "pending",
+    ],
+    [
+      "Awaiting signature",
+      c.filter((x) => !x.signed).length,
+      "Challans",
+      "pending",
+    ],
+    ["Challans received", c.filter((x) => x.signed).length, "Challans", "done"],
+    [
+      "Work entries today",
+      w.filter((x) => x.date === date()).length,
+      "Daily Work",
+      "today",
+    ],
+  ];
+  const add = (t, a) => btn("+ " + t, a, "", "primary");
+  let html = "";
+  switch (page) {
+    case "Dashboard":
+      html =
+        '<div class="grid">' +
+        cards
+          .map(
+            ([t, n, p, q]) =>
+              '<button class="box" data-a="nav" data-id="' +
+              p +
+              "|" +
+              (q || "") +
+              '">' +
+              t +
+              "<strong>" +
+              n +
+              "</strong></button>",
+          )
+          .join("") +
+        "</div>" +
+        box(
+          "Latest requisitions",
+          table(
+            r.slice(-5).reverse(),
+            ["reference", "station", "items", "status"],
+            reqActs,
+          ),
+        ) +
+        box(
+          "Recent work",
+          add("Log work", "work") +
+            table(
+              w.slice(-5).reverse(),
+              ["date", "actor", "title", "hours", "status"],
+              workActs,
+            ),
+        );
+      break;
+    case "Store Inventory":
+      html =
+        add("Stock entry", "stock") +
+        (admin ? btn("Reduce stock", "adjust") : "") +
+        box(
+          "Receipt-based usable balance",
+          table(data.stock, [
+            "model",
+            "balance",
+            "reserved",
+            "available",
+            "faulty",
+          ]),
+        ) +
+        box(
+          "Stock entries and adjustments",
+          table(data.entries, [
+            "date",
+            "model",
+            "condition",
+            "qty",
+            "location",
+            "serials",
+            "actor",
+            "note",
+          ]),
+        ) +
+        box(
+          "Reservations",
+          table(d, ["at", "model", "station", "qty", "pending"], deliveryActs),
+        ) +
+        box(
+          "Device assignments",
+          table(c, ["at", "model", "station", "serials"], challanActs),
+        );
+      break;
+    case "Requisitions":
+    case "Approvals":
+      html =
+        (engineer ? add("Requisition", "request") : "") +
+        box(
+          page,
+          table(
+            page === "Approvals"
+              ? pending
+              : filters.ready
+                ? r.filter((x) =>
+                    ["Ready for Dispatch", "Partially Dispatched"].includes(
+                      x.status,
+                    ),
+                  )
+                : r,
+            [
+              "reference",
+              "at",
+              "actor",
+              "station",
+              "purpose",
+              "items",
+              "status",
+            ],
+            reqActs,
+          ),
+        );
+      break;
+    case "Deliveries":
+      html = box(
+        "Dispatch register",
+        table(
+          filters.pending ? d.filter((x) => x.pending) : d,
+          [
+            "id",
+            "at",
+            "station",
+            "model",
+            "qty",
+            "received",
+            "pending",
+            "status",
+          ],
+          deliveryActs,
+        ),
+      );
+      break;
+    case "Challans":
+      html = box(
+        "Product delivery challans",
+        table(
+          c.filter((x) =>
+            filters.pending ? !x.signed : filters.done ? x.signed : true,
+          ),
+          ["id", "at", "station", "model", "qty", "serials", "status"],
+          challanActs,
+        ),
+      );
+      break;
+    case "Daily Work":
+      html =
+        add("Log work", "work") +
+        box(
+          "Activity log",
+          table(
+            filters.today ? w.filter((x) => x.date === date()) : w,
+            workCols,
+            workActs,
+          ),
+        );
+      break;
+    case "My Profile":
+      html = box(
+        u.name,
+        '<div id="photo"></div>' +
+          table(
+            [u],
+            ["username", "designation", "phone", "email", "station", "role"],
+          ) +
+          table(u.schedule, ["date", "start", "end", "off"]) +
+          btn("Update profile", "profile"),
+      );
+      break;
+    case "Administration":
+      html =
+        box(
+          "Accounts",
+          table(
+            data.users.map((x) => ({
+              ...x,
+              status: x.reset
+                ? "Reset requested"
+                : x.active
+                  ? "Active"
+                  : "Inactive / Pending",
+            })),
+            [
+              "name",
+              "username",
+              "email",
+              "phone",
+              "designation",
+              "card",
+              "role",
+              "station",
+              "status",
+            ],
+            (x) =>
+              linkFile(x.photo, "Photo") +
+              (x.id !== u.id ? btn("Manage", "user", x.id) : ""),
+          ),
+        ) +
+        box(
+          "Stations",
+          add("Station", "station") + table(data.stations, ["name", "address"]),
+        ) +
+        box(
+          "Catalogue",
+          add("Model", "model") +
+            table(data.models, ["type", "brand", "model"]),
+        ) +
+        box(
+          "Audit log",
+          table(data.audit.slice().reverse(), [
+            "at",
+            "actor",
+            "action",
+            "reference",
+            "note",
+          ]),
+        );
+      break;
+    case "Workflow Overview":
+      html = [
+        "Admin · Activate staff and assign a station, supervisor and schedule.",
+        "Network Engineer · Submit equipment lines and supporting documents.",
+        "Manager → GM → Procurement · Approve in order, return for correction or reject.",
+        "Store Officer · Reserve available units and print a Gate Pass.",
+        "NMSS · Check serials at the destination. Device Receive deducts the confirmed quantity.",
+        "NMSS · Print three challan copies and upload the signed copy. Stock stays unchanged.",
+        "All staff · Record work and review logged hours in Reports.",
+      ]
+        .map((s, i) => box("0" + (i + 1), s))
+        .join("");
+      break;
+    case "Reports":
+      html = reports(store);
+  }
+  main.innerHTML =
+    "<aside>" +
+    brand +
+    nav.map((n) => btn(n, "nav", n, n === page ? "active" : "")).join("") +
+    btn("Sign out", "logout") +
+    "</aside><section><header><div><small>" +
+    esc(u.station) +
+    " / " +
+    date() +
+    "</small><h1>" +
+    page +
+    "</h1></div><div>" +
+    esc(u.name) +
+    "<small>" +
+    esc(u.role) +
+    "</small></div></header>" +
+    (page !== "Reports" && Object.keys(filters).length
+      ? btn("Show all", "nav", page)
+      : "") +
+    html +
+    "</section>";
+  if ($("#photo") && u.photo)
+    api({ action: "file", id: u.photo }).then((blob) => {
+      if ($("#photo"))
+        $("#photo").innerHTML =
+          '<img width="90" src="' + URL.createObjectURL(blob) + '">';
+    });
+}
+const models = () => data.models.map((x) => x.model),
+  stations = () => data.stations.map((x) => x.name);
+const line = (l = {}) =>
+  '<div class="row line">' +
+  f("model", models(), l.model) +
+  f("qty", "number", l.qty) +
+  btn("Remove", "remove") +
+  "</div>";
+function openForm(a, id) {
+  const r = data.requests.find((x) => x.id === id) || {},
+    x = data.users.find((x) => x.id === id) || {},
+    d = data.deliveries.find((x) => x.id === id) || {},
+    w = data.work.find((x) => x.id === id) || {},
+    s = x.schedule?.[0] || {};
+  let h = "",
+    label = "Save",
+    details;
+  const note = f("note", "area", "", true),
+    qty = f("qty", "number");
+  switch (a) {
+    case "user":
+      h =
+        row(
+          f("status", ["Active", "Inactive"], x.active ? "Active" : "Inactive"),
+          f("role", roles, x.role),
+        ) +
+        f("station", stations(), x.station) +
+        f(
+          "supervisor",
+          people().filter(([n]) => n !== id),
+          x.supervisor || x.requested,
+          true,
+        ) +
+        f("date", "date", s.date || date(), false, "Schedule effective from") +
+        row(
+          f("start", "time", s.start || "09:00"),
+          f("end", "time", s.end || "17:00"),
+        ) +
+        f("off", "text", s.off ?? "Fri Sat", true) +
+        f(
+          "password",
+          "password",
+          "",
+          true,
+          "New password after identity verification (optional)",
+        ) +
+        table(x.schedule, ["date", "start", "end", "off"]);
+      break;
+    case "profile":
+      h =
+        f("phone", "tel", u.phone) +
+        upload(true) +
+        ["current", "password", "confirm"]
+          .map((k) => f(k, "password", "", true))
+          .join("");
+      break;
+    case "model":
+      h = f("type") + f("brand") + f("model");
+      break;
+    case "station":
+      h =
+        "<p>Use an existing name to update its address.</p>" +
+        f("name") +
+        f("address");
+      break;
+    case "stock":
+    case "adjust":
+      h =
+        f("model", models()) +
+        row(qty, f("condition", ["New", "Used-good", "Faulty"])) +
+        f("location") +
+        f("date", "date", date()) +
+        (a === "stock"
+          ? f(
+              "serials",
+              "area",
+              "",
+              true,
+              "Serials (optional, comma separated)",
+            )
+          : "<p>Reduce unnumbered units only. Explain the correction below.</p>") +
+        note;
+      break;
+    case "request":
+      h =
+        f("station", stations(), r.station) +
+        f("purpose", "area", r.purpose) +
+        '<div id="lines">' +
+        (r.lines || [{}]).map(line).join("") +
+        "</div>" +
+        btn("Add line", "line") +
+        f("note", "area", r.note, true) +
+        upload() +
+        f("mode", ["Submit", "Draft"]);
+      break;
+    case "review":
+      h =
+        esc(r.station + " · " + r.purpose) +
+        table(r.lines, ["model", "qty"]) +
+        linkFile(r.file) +
+        f("decision", ["Approve", "Return", "Reject"]) +
+        note;
+      break;
+    case "dispatch":
+      h =
+        esc(r.station) +
+        table(r.lines, ["model", "qty", "sent"]) +
+        f(
+          "model",
+          r.lines.filter((l) => l.sent < l.qty).map((l) => l.model),
+        ) +
+        qty +
+        note;
+      label = "Reserve and dispatch";
+      break;
+    case "receive":
+      h =
+        esc(
+          d.station +
+            " · " +
+            d.model +
+            " · " +
+            (d.qty - d.received) +
+            " outstanding",
+        ) +
+        qty +
+        f(
+          "serials",
+          "area",
+          "",
+          false,
+          "Serials (one per unit, comma separated)",
+        ) +
+        note;
+      label = "Confirm Device Receive";
+      break;
+    case "issue":
+      h = f("note", "area", "", false, "Describe mismatch or damage");
+      break;
+    case "sign":
+      h = upload(false, true);
+      label = "Submit signed challan";
+      break;
+    case "work":
+      h =
+        esc(u.name + " · " + (w.station || u.station)) +
+        table(u.schedule, ["date", "start", "end", "off"]) +
+        row(
+          f("type", ["Duty Time", "Over Duty", "Off Day"], w.type),
+          f("status", ["Completed", "Ongoing", "Pending"], w.status),
+        ) +
+        f("start", "datetime-local", w.start || date() + "T09:00") +
+        f("end", "datetime-local", w.end || date() + "T10:00") +
+        f("title", "text", w.title) +
+        f("description", "area", w.description) +
+        upload();
+      break;
+    case "info":
+      details = r;
+      break;
+    case "issues":
+      details = d.issues;
+      break;
+    case "workInfo":
+      details = w;
+      break;
+  }
+  record = id;
+  modal.innerHTML =
+    btn("Close", "close") +
+    "<h2>" +
+    esc(
+      {
+        info: "Requisition history",
+        workInfo: "Task history",
+        sign: "Signed challan",
+        user: x.name,
+      }[a] || title(a),
+    ) +
+    "</h2>" +
+    (details
+      ? "<pre>" +
+        esc(
+          JSON.stringify(
+            details,
+            (k, v) => (k === "at" ? time(v) : k === "file" ? undefined : v),
+            2,
+          ),
+        ) +
+        "</pre>" +
+        (details.history || [])
+          .map((y) => linkFile(y.file, "Previous attachment"))
+          .join("")
+      : form(a, h, label));
+  modal.showModal();
+}
+function documentPrint(a, id) {
+  const gate = a === "gate",
+    x = (gate ? deliveries() : challans()).find((x) => x.id === id),
+    m = data.models.find((y) => y.model === x.model);
+  paper.innerHTML = (
+    gate ? ["Gate Pass"] : ["University Copy", "Received Copy", "Office Copy"]
+  )
+    .map(
+      (copy) =>
+        "<div><h2>BdREN</h2><h2>Bangladesh Research and Education Network</h2><h2>" +
+        (gate ? "Gate Pass" : "Product Delivery Challan") +
+        "</h2><header>" +
+        copy +
+        " · " +
+        (gate ? "GP-" : "CH-") +
+        id +
+        " · RQ-" +
+        x.req +
+        " · " +
+        date(x.at) +
+        "</header><h3>" +
+        esc(x.station) +
+        "</h3><p>" +
+        esc(x.address) +
+        "</p>" +
+        table(
+          [{ ...x, ...m }],
+          [
+            "type",
+            "brand",
+            "model",
+            "qty",
+            ...(gate ? [] : ["serials"]),
+            "note",
+          ],
+        ) +
+        '<footer class="row"><div>________________________<br>Authorized Signature<br>Name: ' +
+        esc(gate ? x.actor : x.engineer) +
+        "<br>Designation: " +
+        esc(gate ? x.role : x.designation) +
+        "<br>Cell: " +
+        esc(x.phone) +
+        "</div><div>________________________<br>Customer/Client Signature<br>Name:<br>Designation:<br>Cell:</div></footer></div>",
+    )
+    .join("");
+  print();
+}
+function totals(rows) {
+  let last = {},
+    hours = { "Duty Time": 0, "Over Duty": 0, "Off Day": 0 };
+  for (const x of [...rows].sort(
+    (a, b) => a.start.localeCompare(b.start) || a.id - b.id,
+  )) {
+    const end = Date.parse(x.end.replace(" ", "T") + "+06:00"),
+      start = Date.parse(x.start.replace(" ", "T") + "+06:00");
+    hours[x.type] +=
+      Math.max(0, end - Math.max(start, last[x.owner] || 0)) / 36e5;
+    last[x.owner] = Math.max(end, last[x.owner] || 0);
+  }
+  return (
+    rows.length +
+    " entries · " +
+    ["Completed", "Ongoing", "Pending"]
+      .map((k) => rows.filter((x) => x.status === k).length + " " + k)
+      .join(" · ") +
+    " · " +
+    Object.entries(hours)
+      .map(([k, v]) => k + " " + v.toFixed(2) + " h")
+      .join(" · ")
+  );
+}
+let exported;
+function reports(store) {
+  const names = [
+    "Daily Work",
+    "University distribution",
+    "Equipment distribution",
+    "Serial history",
+    "Requisition progress",
+    "Outstanding receipts",
+    "Outstanding challans",
+    ...(store ? ["Stock position"] : []),
+  ];
+  if (!names.includes(report)) report = names[0];
+  let rows = deliveries(),
+    cols = ["station", "model", "qty", "received", "pending", "at", "status"],
+    act = deliveryActs,
+    basis = "Dispatch date";
+  const i = names.indexOf(report);
+  if (!i) {
+    rows = work();
+    cols = workCols;
+    act = workActs;
+    basis = "Work date";
+  }
+  if (i === 3 || i === 6) {
+    rows = challans().filter((x) => i === 3 || !x.signed);
+    cols = [
+      "station",
+      "model",
+      "serials",
+      "delivery",
+      "id",
+      "qty",
+      "at",
+      "status",
+    ];
+    act = challanActs;
+    basis = "Receipt date";
+  }
+  if (i === 4) {
+    rows = requestRows();
+    cols = ["reference", "actor", "station", "items", "status", "at"];
+    act = reqActs;
+    basis = "Request date";
+  }
+  if (i === 5) {
+    rows = rows
+      .filter((x) => x.pending)
+      .map((x) => ({
+        ...x,
+        days: Math.floor((Date.now() - Date.parse(x.at)) / 86400000),
+      }));
+    cols.push("days");
+  }
+  if (i === 7) {
+    rows = data.stock;
+    cols = ["model", "balance", "reserved", "available", "faulty"];
+    act = null;
+    basis = "Current stock · all dates";
+  }
+  rows = rows.map((x) => ({
+    ...x,
+    requester: data.requests.find((r) => r.id === (x.req || x.id))?.actor,
+    supervisor: data.supervisors.find((s) => s.id === x.supervisor)?.name,
+  }));
+  const keys = !i
+    ? ["actor", "station", "supervisor", "type", "status"]
+    : i === 7
+      ? ["model"]
+      : ["station", "model", "requester", "status"];
+  const controls = keys.map((k) =>
+    f(
+      k,
+      k === "model"
+        ? models()
+        : [...new Set(rows.map((x) => x[k]).filter(Boolean))],
+      filters[k],
+      true,
+      k === "actor" ? "Employee" : title(k),
+    ),
+  );
+  const today = date(),
+    period = filters.period || "All dates";
+  let from = "",
+    to = "";
+  if (i !== 7) {
+    if (period === "Today") from = to = today;
+    if (period === "This month") from = today.slice(0, 7) + "-01";
+    if (period === "This year") from = today.slice(0, 4) + "-01-01";
+    if (period === "Half-year")
+      from =
+        today.slice(0, 4) + (today.slice(5, 7) < "07" ? "-01-01" : "-07-01");
+    if (from) to = today;
+    if (period === "Custom") {
+      from = filters.from;
+      to = filters.to;
+    }
+    controls.push(
+      f(
+        "period",
+        [
+          "All dates",
+          "Today",
+          "This month",
+          "Half-year",
+          "This year",
+          "Custom",
+        ],
+        period,
+      ),
+      f("from", "date", from, true, "Custom from"),
+      f("to", "date", to, true, "Custom to"),
+    );
+  }
+  rows = rows.filter((x) => {
+    const day = x.date || date(x.at);
+    return (
+      (!from || day >= from) &&
+      (!to || day <= to) &&
+      keys.every(
+        (k) =>
+          !filters[k] ||
+          x[k] === filters[k] ||
+          (k === "model" && x.lines?.some((l) => l.model === filters[k])),
+      )
+    );
+  });
+  const meta = esc(
+    report +
+      " · " +
+      basis +
+      " · " +
+      (from || "All") +
+      " – " +
+      (to || "present") +
+      " · Generated " +
+      time() +
+      " Dhaka",
+  );
+  const summary = i ? "" : totals(rows);
+  exported = { meta, summary, cols, rows };
+  return (
+    box(
+      "Report filters",
+      f("report", names, report) +
+        form(
+          "filter",
+          '<div class="grid">' + controls.join("") + "</div>",
+          "Apply filters",
+        ),
+    ) +
+    box(
+      report,
+      "<p>" +
+        meta +
+        "</p><p>" +
+        summary +
+        "</p>" +
+        btn("Excel", "excel") +
+        btn("Print / PDF", "pdf") +
+        table(rows, cols, act),
+    )
+  );
+}
+function exportReport(a) {
+  const { meta, summary, cols, rows } = exported;
+  if (a === "pdf") {
+    paper.innerHTML = "<h3>" + meta + "</h3>" + summary + table(rows, cols);
+    print();
+    return;
+  }
+  const xml = [
+    [meta],
+    [summary],
+    cols.map(title),
+    ...rows.map((x) => cols.map((k) => (k === "at" ? time(x[k]) : x[k]))),
+  ]
+    .map(
+      (r) =>
+        "<Row>" +
+        r
+          .map(
+            (v) => '<Cell><Data ss:Type="String">' + esc(v) + "</Data></Cell>",
+          )
+          .join("") +
+        "</Row>",
+    )
+    .join("");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(
+    new Blob(
+      [
+        '<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Report"><Table>' +
+          xml +
+          "</Table></Worksheet></Workbook>",
+      ],
+      { type: "application/vnd.ms-excel" },
+    ),
+  );
+  link.download = report + ".xml";
+  link.click();
+}
+document.onchange = (e) => {
+  if (e.target.name === "report") {
+    report = e.target.value;
+    filters = {};
+    render();
+  }
+};
+document.onclick = async (e) => {
+  const { a, id } = e.target.dataset;
+  if (!a) return;
+  try {
+    switch (a) {
+      case "auth":
+        auth = id;
+        return login();
+      case "nav": {
+        const [p, q] = id.split("|");
+        page = p;
+        filters = q ? { [q]: true } : {};
+        return await refresh();
+      }
+      case "logout":
+        await api({ action: a });
+        page = "Dashboard";
+        filters = {};
+        report = "Daily Work";
+        return await refresh();
+      case "close":
+        return modal.close();
+      case "line":
+        return $("#lines").insertAdjacentHTML("beforeend", line());
+      case "remove":
+        return e.target.closest(".line").remove();
+      case "file": {
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(await api({ action: a, id }));
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.click();
+        return;
+      }
+      case "gate":
+      case "print":
+        return documentPrint(a, +id);
+      case "pdf":
+      case "excel":
+        return exportReport(a);
+      default:
+        openForm(a, +id);
+    }
+  } catch (err) {
+    alert(err.message);
+  }
+};
+document.onsubmit = async (e) => {
+  e.preventDefault();
+  const el = e.target,
+    action = el.dataset.action,
+    fd = new FormData(el),
+    b = Object.fromEntries(fd);
+  if (action === "filter") {
+    filters = b;
+    return render();
+  }
+  const button = el.querySelector("button:not([type])");
+  button.disabled = true;
+  try {
+    if (action === "request")
+      b.lines = fd
+        .getAll("model")
+        .map((model, i) => ({ model, qty: fd.getAll("qty")[i] }));
+    if (b.file?.size) {
+      if (b.file.size > 5242880) throw Error("File exceeds 5 MB");
+      b.file = await new Promise((ok, no) => {
+        const reader = new FileReader();
+        reader.onload = () => ok(reader.result.split(",")[1]);
+        reader.onerror = no;
+        reader.readAsDataURL(b.file);
+      });
+    } else delete b.file;
+    Object.assign(b, {
+      action,
+      id: modal.open ? record : 0,
+      nonce: (el.dataset.nonce ||= crypto.randomUUID()),
+    });
+    const out = await api(b);
+    if (out.warning) {
+      if (!confirm(out.warning + ". Save with warning?")) return;
+      await api({ ...b, accept: true });
+    }
+    if (action === "register" || action === "forgot")
+      alert(
+        action === "register"
+          ? "Registration pending administrator approval."
+          : "If the account matches, an administrator will review your request.",
+      );
+    auth = "login";
+    modal.close();
+    await refresh();
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    button.disabled = false;
+  }
+};
+refresh().catch((e) => alert(e.message));

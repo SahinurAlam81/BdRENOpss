@@ -1,0 +1,614 @@
+import { DatabaseSync } from "node:sqlite";
+import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+process.env.TZ = "Asia/Dhaka";
+const db = new DatabaseSync(process.env.DB || "portal.sqlite");
+db.exec(
+  "pragma busy_timeout=5000; create table if not exists state(id integer primary key,data text); create table if not exists files(id text primary key,data blob,type text)",
+);
+const token = () => randomBytes(32).toString("hex"),
+  now = () => new Date().toISOString();
+function check(v, m = "Access denied") {
+  if (!v) throw Error(m);
+}
+function password(p, salt = token()) {
+  check(
+    typeof p === "string" && p.length >= 8,
+    "Use at least eight characters",
+  );
+  return salt + scryptSync(p, salt, 64).toString("hex");
+}
+const save = (s) =>
+  db.prepare("replace into state values(1,?)").run(JSON.stringify(s));
+if (!db.prepare("select id from state").get()) {
+  const p = process.env.ADMIN_PASSWORD || token().slice(0, 18);
+  if (!process.env.ADMIN_PASSWORD) console.log("Initial admin password:", p);
+  save({
+    users: [
+      {
+        id: 1,
+        name: "Administrator",
+        username: "admin",
+        role: "Admin",
+        station: "BdREN",
+        active: true,
+        hash: password(p),
+        schedule: [
+          { date: "2000-01-01", start: "09:00", end: "17:00", off: "Fri Sat" },
+        ],
+      },
+    ],
+    stations: [
+      { name: "BdREN", address: "Bangladesh Research and Education Network" },
+    ],
+    models: [],
+    stock: [],
+    requests: [],
+    deliveries: [],
+    challans: [],
+    work: [],
+    audit: [],
+    sessions: {},
+    done: {},
+  });
+}
+function api(s, b, key, res) {
+  const { action: a, id } = b,
+    user = (n) => s.users.find((x) => x.id === Number(n)),
+    session = s.sessions[key],
+    u = session?.until > Date.now() ? user(session.id) : null;
+  const supervisors = s.users
+    .filter((x) => x.active)
+    .map(({ name, id }) => ({ name, id }));
+  function fields(...names) {
+    return Object.fromEntries(
+      names.map((n) => {
+        check(typeof b[n] === "string" && b[n].trim(), "Required field: " + n);
+        return [n, b[n].trim()];
+      }),
+    );
+  }
+  function file(photo = false) {
+    if (!b.file) return "";
+    const data = Buffer.from(b.file, "base64"),
+      h = data.subarray(0, 8).toString("hex");
+    const type =
+      h === "89504e470d0a1a0a"
+        ? "image/png"
+        : h.startsWith("ffd8ff")
+          ? "image/jpeg"
+          : !photo && h.startsWith("255044462d")
+            ? "application/pdf"
+            : "";
+    check(
+      type && data.length <= (photo ? 1 : 5) * 1048576,
+      photo ? "JPG or PNG up to 1 MB" : "JPG, PNG or PDF up to 5 MB",
+    );
+    const k = token();
+    db.prepare("insert into files values(?,?,?)").run(k, data, type);
+    return k;
+  }
+  const login = (x) => {
+    for (const id in s.sessions)
+      if (s.sessions[id].until < Date.now()) delete s.sessions[id];
+    const k = token();
+    s.sessions[k] = { id: x.id, until: Date.now() + 28800000 };
+    res.setHeader(
+      "Set-Cookie",
+      "sid=" +
+        k +
+        "; HttpOnly; Path=/; SameSite=Strict; Max-Age=28800" +
+        (process.env.SECURE ? "; Secure" : ""),
+    );
+    return {};
+  };
+  if (a === "login") {
+    const x = s.users.find((x) => x.username === b.username);
+    check(
+      x?.active &&
+        timingSafeEqual(
+          Buffer.from(x.hash),
+          Buffer.from(password(b.password, x.hash.slice(0, 64))),
+        ),
+      "Invalid credentials or inactive account",
+    );
+    return login(x);
+  }
+  if (a === "register") {
+    const f = fields("name", "username", "designation", "phone", "email");
+    check(
+      !s.users.some(
+        (x) =>
+          x.username.toLowerCase() === f.username.toLowerCase() ||
+          x.email?.toLowerCase() === f.email.toLowerCase(),
+      ),
+      "Username or email already registered",
+    );
+    check(b.password === b.confirm, "Passwords differ");
+    s.users.push({
+      ...f,
+      id: s.users.length + 1,
+      card: b.card,
+      photo: file(true),
+      requested: Number(b.supervisor),
+      schedule: [],
+      hash: password(b.password),
+    });
+    return {};
+  }
+  if (a === "forgot") {
+    const x = s.users.find(
+      (x) => x.username === b.username && x.email === b.email,
+    );
+    if (x) x.reset = true;
+    return {};
+  }
+  if (a === "view" && !u?.active) return { supervisors };
+  check(u?.active);
+  if (a === "logout") {
+    delete s.sessions[key];
+    return {};
+  }
+  const admin = u.role === "Admin",
+    has = (...r) => admin || r.includes(u.role),
+    store = has("Store Officer"),
+    nm = u.role === "NMSS",
+    eng = u.role === "Network Engineer",
+    all = has("Manager", "GM", "Procurement", "Store Officer");
+  const req = (n) => s.requests[n - 1],
+    dest = (n) => s.stations.find((x) => x.name === n);
+  const visible = (x) =>
+    all || (nm ? x.station === u.station : x.owner === u.id);
+  const mine = (x) =>
+    admin || x.owner === u.id || user(x.owner)?.supervisor === u.id;
+  const clean = ({ hash, ...rest }) => rest;
+  const stock = s.models.map(({ model }) => {
+    const rows = s.stock.filter((x) => x.model === model),
+      sum = (list) => list.reduce((n, x) => n + x.qty, 0);
+    const faulty = sum(rows.filter((x) => x.condition === "Faulty")),
+      received = sum(s.challans.filter((x) => x.model === model)),
+      reserved = sum(s.deliveries.filter((x) => x.model === model)) - received,
+      balance = sum(rows) - faulty - received;
+    return { model, balance, reserved, available: balance - reserved, faulty };
+  });
+  if (a === "view" || a === "file") {
+    const data = {
+      me: clean(u),
+      supervisors,
+      users: admin ? s.users.map(clean) : [],
+      stations: nm
+        ? s.stations.filter((x) => x.name === u.station)
+        : s.stations,
+      models: s.models,
+      stock: store ? stock : [],
+      entries: store ? s.stock : [],
+      requests: s.requests.filter(visible),
+      deliveries: s.deliveries.filter(visible),
+      challans: s.challans.filter(visible),
+      work: s.work.filter(mine),
+      audit: admin ? s.audit : [],
+    };
+    if (a === "file") {
+      function allowed(x) {
+        return (
+          x &&
+          typeof x === "object" &&
+          Object.entries(x).some(([k, v]) =>
+            ["file", "photo", "signed"].includes(k) ? v === id : allowed(v),
+          )
+        );
+      }
+      check(typeof id === "string" && id.length === 64 && allowed(data));
+      return db.prepare("select * from files where id=?").get(id);
+    }
+    return data;
+  }
+  check(!id || (Number.isSafeInteger(id) && id > 0));
+  const stamp = { actor: u.name, uid: u.id, at: now(), role: u.role },
+    note = String(b.note || ""),
+    qty = Number(b.qty),
+    valid = (n) => Number.isSafeInteger(n) && n > 0 && n <= 1000000;
+  const nonce = u.id + "-" + b.nonce;
+  check(typeof b.nonce === "string" && b.nonce.length >= 8);
+  if (s.done[nonce]) return s.done[nonce];
+  let result = {};
+  const serials = String(b.serials || "")
+    .toUpperCase()
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  check(new Set(serials).size === serials.length, "Repeated serial");
+  const model = b.model,
+    known = (m) => s.models.some((x) => x.model === m);
+  const r = req(id),
+    d = s.deliveries[id - 1],
+    c = s.challans[id - 1],
+    x = user(id);
+  switch (a) {
+    case "profile":
+      u.phone = fields("phone").phone;
+      u.photo = file(true) || u.photo;
+      if (b.password) {
+        check(
+          password(b.current, u.hash.slice(0, 64)) === u.hash &&
+            b.password === b.confirm,
+          "Check passwords",
+        );
+        u.hash = password(b.password);
+      }
+      break;
+    case "user": {
+      check(
+        admin &&
+          x &&
+          x !== u &&
+          dest(b.station) &&
+          [
+            "Admin",
+            "Network Engineer",
+            "Manager",
+            "GM",
+            "Procurement",
+            "Store Officer",
+            "NMSS",
+          ].includes(b.role),
+      );
+      check(
+        !b.supervisor ||
+          (user(b.supervisor)?.active && Number(b.supervisor) !== x.id),
+      );
+      const schedule = fields("start", "end", "date");
+      check(schedule.start < schedule.end, "Invalid shift");
+      x.schedule = x.schedule
+        .filter((z) => z.date !== b.date)
+        .concat({ ...schedule, off: b.off })
+        .sort((a, b) => b.date.localeCompare(a.date));
+      Object.assign(x, {
+        role: b.role,
+        station: b.station,
+        supervisor: Number(b.supervisor),
+        active: b.status === "Active",
+      });
+      if (b.password) {
+        x.hash = password(b.password);
+        x.reset = false;
+      }
+      for (const k in s.sessions)
+        if (s.sessions[k].id === x.id) delete s.sessions[k];
+      break;
+    }
+    case "station": {
+      check(admin);
+      const f = fields("name", "address");
+      if (dest(f.name)) Object.assign(dest(f.name), f);
+      else s.stations.push(f);
+      break;
+    }
+    case "model":
+      check(admin && !known(model));
+      s.models.push(fields("type", "brand", "model"));
+      break;
+    case "stock":
+    case "adjust": {
+      const adjust = a === "adjust";
+      check(
+        store &&
+          known(model) &&
+          valid(qty) &&
+          ["New", "Used-good", "Faulty"].includes(b.condition) &&
+          serials.length <= qty,
+      );
+      check(
+        !adjust || (admin && note.trim() && !serials.length),
+        "Adjustment requires a reason",
+      );
+      check(
+        !serials.some((z) =>
+          [...s.stock, ...s.challans].some((y) => y.serials.includes(z)),
+        ),
+        "Serial already recorded",
+      );
+      const pos = stock.find((y) => y.model === model);
+      if (adjust && b.condition !== "Faulty") {
+        const assigned = new Set(s.challans.flatMap((y) => y.serials));
+        const held = s.stock
+          .filter((y) => y.model === model && y.condition !== "Faulty")
+          .flatMap((y) => y.serials)
+          .filter((z) => !assigned.has(z));
+        check(
+          qty <= pos.balance - held.length,
+          "Adjustment would remove known devices",
+        );
+      }
+      if (adjust)
+        check(
+          qty <= (b.condition === "Faulty" ? pos.faulty : pos.available) &&
+            qty <=
+              s.stock
+                .filter((y) => y.model === model && y.condition === b.condition)
+                .reduce((v, y) => v + y.qty - y.serials.length, 0),
+          "Only unnumbered available stock can be removed",
+        );
+      s.stock.push({
+        ...stamp,
+        ...fields("location", "date", "condition"),
+        model,
+        qty: adjust ? -qty : qty,
+        serials,
+        note,
+      });
+      break;
+    }
+    case "request": {
+      check(eng && dest(b.station) && Array.isArray(b.lines) && b.lines.length);
+      const lines = b.lines.map(({ model, qty }) => {
+        check(known(model) && valid(+qty), "Check model and quantity");
+        return { model, qty: +qty, sent: 0 };
+      });
+      check(
+        new Set(lines.map((l) => l.model)).size === lines.length,
+        "Combine duplicate models",
+      );
+      if (id)
+        check(
+          r.owner === u.id &&
+            ["Draft", "Returned", "Ready for Dispatch"].includes(r.status),
+        );
+      const row = {
+        ...stamp,
+        ...fields("purpose", "station"),
+        owner: u.id,
+        designation: u.designation,
+        phone: u.phone,
+        lines,
+        note,
+        file: file() || r?.file || "",
+        status: b.mode === "Draft" ? "Draft" : "Manager",
+        history: r ? [...r.history, { ...r, history: undefined }] : [],
+        decisions: [],
+        id: id || s.requests.length + 1,
+      };
+      s.requests[row.id - 1] = row;
+      break;
+    }
+    case "review":
+      check(
+        r.status === u.role &&
+          ["Manager", "GM", "Procurement"].includes(u.role),
+      );
+      check(
+        ["Approve", "Return", "Reject"].includes(b.decision) &&
+          (note.trim() || b.decision === "Approve"),
+        "Enter a decision reason",
+      );
+      r.decisions.push({ ...stamp, note, decision: b.decision });
+      r.status =
+        b.decision === "Approve"
+          ? {
+              Manager: "GM",
+              GM: "Procurement",
+              Procurement: "Ready for Dispatch",
+            }[u.role]
+          : b.decision === "Return"
+            ? "Returned"
+            : "Rejected";
+      break;
+    case "dispatch": {
+      check(
+        store &&
+          ["Ready for Dispatch", "Partially Dispatched"].includes(r.status),
+      );
+      const line = r.lines.find((l) => l.model === model);
+      check(
+        valid(qty) &&
+          qty <= line.qty - line.sent &&
+          qty <= stock.find((y) => y.model === model).available,
+        "Insufficient available or approved units",
+      );
+      line.sent += qty;
+      r.status = r.lines.every((l) => l.sent === l.qty)
+        ? "Fully Dispatched"
+        : "Partially Dispatched";
+      s.deliveries.push({
+        ...stamp,
+        id: s.deliveries.length + 1,
+        req: r.id,
+        owner: r.owner,
+        station: r.station,
+        address: dest(r.station).address,
+        model,
+        qty,
+        received: 0,
+        note,
+        issues: [],
+      });
+      break;
+    }
+    case "issue":
+    case "receive": {
+      check(nm && d.station === u.station);
+      if (a === "issue") {
+        d.issues.push({ ...stamp, ...fields("note") });
+        break;
+      }
+      check(
+        valid(qty) && qty <= d.qty - d.received && qty === serials.length,
+        "Enter one serial per received unit",
+      );
+      const used = new Set(s.challans.flatMap((y) => y.serials));
+      for (const z of serials) {
+        const batch = s.stock.find((y) => y.serials.includes(z));
+        check(
+          !used.has(z) &&
+            (!batch ||
+              (batch.model === d.model && batch.condition !== "Faulty")),
+          "Allocated, faulty or incorrect serial: " + z,
+        );
+        used.add(z);
+      }
+      check(
+        s.stock
+          .filter((y) => y.model === d.model && y.condition !== "Faulty")
+          .flatMap((y) => y.serials)
+          .filter((z) => !used.has(z)).length <=
+          stock.find((y) => y.model === d.model).balance - qty,
+        "Check known stock serials",
+      );
+      d.received += qty;
+      const q = req(d.req);
+      s.challans.push({
+        ...stamp,
+        id: s.challans.length + 1,
+        delivery: d.id,
+        req: d.req,
+        station: d.station,
+        address: d.address,
+        model: d.model,
+        qty,
+        serials,
+        note,
+        owner: d.owner,
+        engineer: q.actor,
+        designation: q.designation,
+        phone: q.phone,
+      });
+      break;
+    }
+    case "sign":
+      check(nm && c.station === u.station && !c.signed);
+      c.signed = file();
+      check(c.signed, "Attach signed copy");
+      c.upload = stamp;
+      break;
+    case "work": {
+      const f = fields(
+          "title",
+          "description",
+          "start",
+          "end",
+          "type",
+          "status",
+        ),
+        date = f.start.slice(0, 10),
+        old = s.work[id - 1];
+      check(!id || old.owner === u.id);
+      check(
+        ["Duty Time", "Over Duty", "Off Day"].includes(f.type) &&
+          ["Completed", "Pending", "Ongoing"].includes(f.status),
+      );
+      const schedule =
+        old?.date === date
+          ? old.schedule
+          : u.schedule.find((y) => y.date <= date);
+      check(
+        schedule && new Date(f.end) > new Date(f.start),
+        "Check time range and assigned schedule",
+      );
+      const off = schedule.off?.includes(
+        new Date(f.start).toLocaleString("en-US", { weekday: "short" }),
+      );
+      const start = date + "T" + schedule.start,
+        end = date + "T" + schedule.end;
+      const expected = off
+        ? "Off Day"
+        : f.start >= start && f.end <= end
+          ? "Duty Time"
+          : f.end <= start || f.start >= end
+            ? "Over Duty"
+            : "Split regular and extra hours";
+      const overlap = s.work.some(
+        (y) =>
+          y.owner === u.id && y.id !== id && y.start < f.end && y.end > f.start,
+      );
+      const warning = [
+        overlap ? "Overlapping time" : "",
+        expected !== f.type ? "Schedule suggests: " + expected : "",
+      ]
+        .filter(Boolean)
+        .join(" • ");
+      if (warning && !b.accept) return { warning };
+      const n = id || s.work.length + 1;
+      s.work[n - 1] = {
+        ...stamp,
+        ...f,
+        date,
+        schedule,
+        warning,
+        id: n,
+        owner: u.id,
+        station: old?.station || u.station,
+        supervisor: u.supervisor,
+        file: file() || old?.file || "",
+        history: old ? [...old.history, { ...old, history: undefined }] : [],
+      };
+      break;
+    }
+    default:
+      check(false);
+  }
+  s.audit.push({ ...stamp, action: a, reference: id || "", note });
+  return (s.done[nonce] = result);
+}
+const attempts = new Map();
+createServer(async (req, res) => {
+  try {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader(
+      "Content-Security-Policy",
+      "default-src 'self'; frame-ancestors 'none'; object-src 'none'",
+    );
+    const path = req.url;
+    if (["/", "/app.js", "/style.css"].includes(path)) {
+      res.setHeader(
+        "Content-Type",
+        path === "/"
+          ? "text/html; charset=utf-8"
+          : path.endsWith("js")
+            ? "text/javascript"
+            : "text/css",
+      );
+      return res.end(readFileSync(path === "/" ? "index.html" : path.slice(1)));
+    }
+    check(
+      req.method === "POST" &&
+        path === "/api" &&
+        req.headers["content-type"] === "application/json",
+    );
+    let body = "";
+    req.setEncoding("utf8");
+    for await (const chunk of req) {
+      body += chunk;
+      check(body.length < 7500000, "File too large");
+    }
+    const b = JSON.parse(body);
+    if (["login", "register", "forgot"].includes(b.action)) {
+      const ip = req.socket.remoteAddress,
+        t = attempts.get(ip);
+      if (!t || t.end < Date.now())
+        attempts.set(ip, { end: Date.now() + 60000, n: 1 });
+      else check(++t.n <= 30, "Try again in one minute");
+    }
+    db.exec("begin immediate");
+    const state = JSON.parse(db.prepare("select data from state").get().data);
+    const out = api(
+      state,
+      b,
+      req.headers.cookie?.match(/(?:^|; )sid=([a-f0-9]+)/)?.[1],
+      res,
+    );
+    if (!["view", "file"].includes(b.action)) save(state);
+    db.exec("commit");
+    if (out.data) {
+      res.setHeader("Content-Type", out.type);
+      return res.end(out.data);
+    }
+    res.end(JSON.stringify(out));
+  } catch (e) {
+    if (db.isTransaction) db.exec("rollback");
+    res.statusCode = 400;
+    res.end(
+      JSON.stringify({ error: e.name === "Error" ? e.message : "Check input" }),
+    );
+  }
+}).listen(process.env.PORT || 3000, "127.0.0.1");
