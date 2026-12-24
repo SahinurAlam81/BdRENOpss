@@ -373,6 +373,58 @@ async function refresh() {
   u = data.me;
   render();
 }
+function showTypeStock(name) {
+  const models = data.models.filter(
+    (m) =>
+      m.type.trim().replace(/\s+/g, " ").toLowerCase() === name.toLowerCase(),
+  );
+  const byKey = new Map(models.map((m) => [m.model, m]));
+  const rows = data.locationStock
+    .filter((x) => byKey.has(x.model))
+    .map((x) => ({
+      ...x,
+      brand: byKey.get(x.model).brand,
+      balance: x.balance ?? "—",
+    }));
+  const total = data.stock
+    .filter((x) => byKey.has(x.model))
+    .reduce((n, x) => n + x.balance, 0);
+  const locations = [...new Set(rows.map((x) => x.location))].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  modal.innerHTML =
+    '<div class="typeStock"><h2>' +
+    esc(name) +
+    " · Stock details</h2><p>Total balance: " +
+    total +
+    "</p>" +
+    locations
+      .map((location) => {
+        const entries = rows
+          .filter((x) => x.location === location)
+          .sort(
+            (a, b) =>
+              a.brand.localeCompare(b.brand) || a.model.localeCompare(b.model),
+          );
+        const subtotal = entries.some((x) => x.balance === "—")
+          ? ""
+          : " · " + entries.reduce((n, x) => n + x.balance, 0) + " units";
+        return (
+          "<h3>" +
+          esc(location + subtotal) +
+          "</h3>" +
+          table(entries, ["brand", "model", "balance", "available", "faulty"])
+        );
+      })
+      .join("") +
+    (rows.some((x) => x.balance === "—")
+      ? "<p>— Older receipts have no recorded source location.</p>"
+      : "") +
+    '</div><footer class="dialogActions">' +
+    btn("Close", "close") +
+    "</footer>";
+  modal.showModal();
+}
 function typeBalances() {
   const totals = new Map();
   const balances = new Map(
@@ -395,7 +447,9 @@ function typeBalances() {
         .sort((a, b) => a.name.localeCompare(b.name))
         .map(
           ({ name, total }) =>
-            '<button type="button" data-a="nav" data-id="Store Inventory">' +
+            '<button type="button" data-a="typeStock" data-id="' +
+            esc(name) +
+            '">' +
             esc(name) +
             "<strong>" +
             total +
@@ -437,7 +491,7 @@ function render() {
   );
   const cards = [
     ...(store
-      ? ["balance", "reserved", "available"].map((k) => [
+      ? ["balance", "available"].map((k) => [
           title(k),
           data.stock.reduce((n, x) => n + x[k], 0),
           "Store Inventory",
@@ -1648,6 +1702,8 @@ document.onclick = async (e) => {
       case "auth":
         auth = id;
         return login();
+      case "typeStock":
+        return showTypeStock(id);
       case "nav": {
         const [p, q] = id.split("|");
         page = p;

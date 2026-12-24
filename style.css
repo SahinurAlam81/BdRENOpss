@@ -498,3 +498,13 @@ textarea[name="requestedSerials"] {
   height: 18px;
   accent-color: #087967;
 }
+dialog:has(.typeStock) {
+  width: min(820px, 96vw);
+}
+.typeStock h3 {
+  margin-top: 22px;
+  color: #087967;
+}
+.typeStock table {
+  margin-bottom: 16px;
+}

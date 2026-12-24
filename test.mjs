@@ -157,6 +157,10 @@ try {
     file: Buffer.from("%PDF-1.4 test").toString("base64"),
   });
   await verify(7, 0);
+  assert.deepEqual((await send(1, "view")).locationStock, [
+    { location: "A", model, balance: 7, available: 7, faulty: 1 },
+  ]);
+  assert.deepEqual((await send(7, "view")).locationStock, []);
   assert.equal((await send(8, "view")).challans.length, 0);
   const task = {
     title: "Test",
@@ -255,6 +259,15 @@ try {
     condition: "New",
     serials: "Y1",
   });
+  assert.deepEqual(
+    (await send(6, "view")).locationStock
+      .filter((x) => x.model === "Bulk")
+      .map((x) => [x.location, x.balance]),
+    [
+      ["A", 2],
+      ["B", 1],
+    ],
+  );
   const { sources } = await send(2, "availability");
   assert.deepEqual(
     sources.map((y) => y.items.find((x) => x.model === "Bulk").available),

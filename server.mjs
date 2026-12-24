@@ -271,6 +271,35 @@ function api(s, b, key, res) {
         : s.stations,
       models: s.models,
       stock: inventory ? stock : [],
+      locationStock: inventory
+        ? sources().flatMap(({ location, items }) =>
+            items.flatMap(({ model, available }) => {
+              const rows = s.stock.filter(
+                (x) => x.location === location && x.model === model,
+              );
+              if (!rows.length) return [];
+              const faulty = rows
+                .filter((x) => x.condition === "Faulty")
+                .reduce((n, x) => n + x.qty, 0);
+              const deliveries = s.deliveries.filter((d) => d.model === model);
+              const received = deliveries
+                .filter((d) => d.from === location)
+                .reduce((n, d) => n + d.received, 0);
+              const balance =
+                rows.reduce((n, x) => n + x.qty, 0) - faulty - received;
+              const legacy = deliveries.some((d) => !d.from && d.received);
+              return [
+                {
+                  location,
+                  model,
+                  balance: legacy ? null : balance,
+                  available: Math.max(0, available),
+                  faulty,
+                },
+              ];
+            }),
+          )
+        : [],
       entries: inventory ? s.stock : [],
       requests: s.requests.filter(visible),
       deliveries: s.deliveries.filter(visible),
