@@ -467,20 +467,22 @@ function render() {
         (admin ? btn("Reduce stock", "adjust") : "") +
         box(
           "Receipt-based usable balance",
-          table(data.stock, [
-            "model",
-            "balance",
-            "reserved",
-            "available",
-            "faulty",
-          ]),
+          "<p>Final approval reduces Available. Device Receive reduces Balance. Use Edit for mistakes and Reduce stock for a separate removal of unnumbered units.</p>" +
+            table(data.stock, [
+              "model",
+              "balance",
+              "reserved",
+              "available",
+              "faulty",
+            ]),
         ) +
         box(
           "Stock entries and adjustments",
           searchBar("Search model, brand, type, serial number or location") +
             '<div id="stockResults">' +
             table(
-              data.entries.map((entry) => ({
+              data.entries.map((entry, i) => ({
+                id: i + 1,
                 ...data.models.find((m) => m.model === entry.model),
                 ...entry,
               })),
@@ -496,11 +498,36 @@ function render() {
                 "actor",
                 "note",
               ],
+              admin
+                ? (x) =>
+                    btn("Edit", "correct", x.id) +
+                    (x.history?.length
+                      ? btn("History", "corrections", x.id)
+                      : "")
+                : null,
             ) +
             "</div>",
         ) +
         box(
-          "Reservations",
+          "Approved reservations",
+          table(
+            data.requests
+              .filter((q) => q.reserved && q.lines.some((l) => l.sent < l.qty))
+              .flatMap((q) =>
+                q.lines
+                  .filter((l) => l.sent < l.qty)
+                  .map((l) => ({
+                    ...l,
+                    req: q.id,
+                    station: q.station,
+                    pending: l.qty - l.sent,
+                  })),
+              ),
+            ["req", "station", "model", "pending"],
+          ),
+        ) +
+        box(
+          "Dispatches",
           table(d, ["at", "model", "station", "qty", "pending"], deliveryActs),
         ) +
         box(
@@ -691,8 +718,8 @@ function render() {
       html = [
         "Admin · Activate staff and assign a station, supervisor and schedule.",
         "Network Engineer · Submit equipment lines and supporting documents.",
-        "Manager → GM → Procurement · Approve in order, return for correction or reject.",
-        "Store Officer · Reserve available units and print a Gate Pass.",
+        "Manager → GM → Procurement · Final approval reserves matching stock.",
+        "Store Officer · Dispatch reserved units and print a Gate Pass.",
         "NMSS · Check serials at the destination. Device Receive deducts the confirmed quantity.",
         "NMSS · Print three challan copies and upload the signed copy. Stock stays unchanged.",
         "All staff · Record work and review logged hours in Reports.",
@@ -751,7 +778,18 @@ const models = () => data.models.map((x) => x.model),
   stations = () => data.stations.map((x) => x.name);
 const line = (l = {}) =>
   '<div class="row line">' +
-  f("model", models(), l.model) +
+  f(
+    "model",
+    data.models.map((m) => [m.model, [m.model, m.brand, m.type].join(" · ")]),
+    l.model,
+  ) +
+  f(
+    "requestedSerials",
+    "area",
+    l.serials?.join(", "),
+    true,
+    "Serial Number (optional)",
+  ) +
   f("qty", "number", l.qty) +
   btn("Remove", "remove") +
   "</div>";
@@ -821,6 +859,39 @@ function openForm(a, id) {
         f("name") +
         f("address");
       break;
+    case "corrections":
+      details = data.entries[id - 1].history;
+      break;
+    case "correct": {
+      const entry = data.entries[id - 1];
+      h =
+        "<p>" +
+        (entry.qty < 0
+          ? "Reduction amount (positive units)"
+          : "Correct the original entry. Reserved and received units are protected.") +
+        "</p>" +
+        f(
+          "model",
+          data.models.map((m) => [
+            m.model,
+            [m.model, m.brand, m.type].join(" · "),
+          ]),
+          entry.model,
+        ) +
+        f("qty", "number", Math.abs(entry.qty)) +
+        (entry.qty > 0
+          ? f(
+              "serials",
+              "area",
+              entry.serials.join("\n"),
+              true,
+              "Serial Number",
+            )
+          : "") +
+        f("note", "area", "", false, "Reason for correction");
+      label = "Save correction";
+      break;
+    }
     case "stock":
     case "adjust":
       h =
@@ -869,7 +940,7 @@ function openForm(a, id) {
     case "review":
       h =
         esc(r.station + " · " + r.purpose) +
-        table(r.lines, ["model", "qty"]) +
+        table(r.lines, ["model", "brand", "type", "serials", "qty"]) +
         linkFile(r.file) +
         f("decision", ["Approve", "Return", "Reject"]) +
         note;
@@ -877,14 +948,14 @@ function openForm(a, id) {
     case "dispatch":
       h =
         esc(r.station) +
-        table(r.lines, ["model", "qty", "sent"]) +
+        table(r.lines, ["model", "brand", "type", "serials", "qty", "sent"]) +
         f(
           "model",
           r.lines.filter((l) => l.sent < l.qty).map((l) => l.model),
         ) +
         qty +
         note;
-      label = "Reserve and dispatch";
+      label = "Dispatch";
       break;
     case "receive":
       h =
@@ -894,7 +965,10 @@ function openForm(a, id) {
             d.model +
             " · " +
             (d.qty - d.received) +
-            " outstanding",
+            " outstanding" +
+            (d.serials?.length
+              ? " · Approved serials: " + d.serials.join(", ")
+              : ""),
         ) +
         qty +
         f(
@@ -939,7 +1013,7 @@ function openForm(a, id) {
       break;
   }
   record = id;
-  const inventory = ["stock", "adjust"].includes(a);
+  const inventory = ["stock", "adjust", "correct"].includes(a);
   modal.innerHTML =
     (inventory ? "" : btn("Close", "close")) +
     "<h2>" +
@@ -1389,10 +1463,16 @@ document.onsubmit = async (e) => {
   const button = el.querySelector("button:not([type])");
   button.disabled = true;
   try {
+    if (action === "correct")
+      b.version = data.entries[record - 1].history?.length || 0;
     if (action === "request")
       b.lines = fd
         .getAll("model")
-        .map((model, i) => ({ model, qty: fd.getAll("qty")[i] }));
+        .map((model, i) => ({
+          model,
+          qty: fd.getAll("qty")[i],
+          serials: fd.getAll("requestedSerials")[i],
+        }));
     if (b.file?.size) {
       if (b.file.size > 5242880) throw Error("File exceeds 5 MB");
       b.file = await new Promise((ok, no) => {

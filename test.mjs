@@ -98,20 +98,39 @@ try {
     condition: "Faulty",
   });
   assert.equal((await send(6, "view")).models.length, 1);
+  const edit = {
+    id: 1,
+    model,
+    version: 0,
+    qty: 10,
+    serials: "A B C",
+    note: "Add missing serials",
+  };
+  await assert.rejects(send(6, "correct", edit));
+  await send(1, "correct", edit);
+  assert.equal(
+    (await send(1, "view")).entries[0].history[0].before.serials.length,
+    0,
+  );
   await send(2, "request", {
     station: "Campus",
     purpose: "Upgrade",
-    lines: [{ model, qty: 3 }],
+    lines: [{ model, qty: 3, serials: "A B C" }],
   });
   await assert.rejects(send(4, "review", { id: 1, decision: "Approve" }));
   for (const n of [3, 4, 5])
     await send(n, "review", { id: 1, decision: "Approve" });
+  assert.equal((await send(6, "view")).stock[0].available, 7);
+  await assert.rejects(
+    send(1, "correct", { ...edit, version: 1, serials: "X B C" }),
+  );
   await send(6, "dispatch", { id: 1, model, qty: 3 });
   const verify = async (balance, reserved) =>
     assert.deepEqual((await send(6, "view")).stock, [
       { model, balance, reserved, available: 7, faulty: 1 },
     ]);
   await verify(10, 3);
+  await assert.rejects(send(7, "receive", { id: 1, qty: 1, serials: "D" }));
   const receipt = { id: 1, qty: 2, serials: "A B", nonce: randomUUID() };
   await assert.rejects(send(8, "receive", receipt));
   await Promise.all([send(7, "receive", receipt), send(7, "receive", receipt)]);
@@ -192,6 +211,15 @@ try {
   await send(6, "stock", batch);
   assert.equal((await send(6, "view")).entries.at(-1).serials.length, 100);
   await assert.rejects(send(6, "stock", batch), /already recorded/);
+  await send(1, "correct", {
+    id: 3,
+    version: 0,
+    qty: 99,
+    serials: "SN-0",
+    model,
+    note: "Wrong model and count",
+  });
+  assert.equal((await send(1, "view")).stock[0].balance, 106);
   console.log("Workflow and directory checks passed");
 } finally {
   child.kill();

@@ -172,15 +172,31 @@ function api(s, b, key, res) {
   const mine = (x) =>
     admin || x.owner === u.id || user(x.owner)?.supervisor === u.id;
   const clean = ({ hash, ...rest }) => rest;
-  const stock = s.models.map(({ model }) => {
-    const rows = s.stock.filter((x) => x.model === model),
-      sum = (list) => list.reduce((n, x) => n + x.qty, 0);
-    const faulty = sum(rows.filter((x) => x.condition === "Faulty")),
-      received = sum(s.challans.filter((x) => x.model === model)),
-      reserved = sum(s.deliveries.filter((x) => x.model === model)) - received,
-      balance = sum(rows) - faulty - received;
-    return { model, balance, reserved, available: balance - reserved, faulty };
-  });
+  const holds = s.requests.filter((q) => q.reserved).flatMap((q) => q.lines);
+  const locked = new Set(holds.flatMap((l) => l.serials || []));
+  const allocated = new Set(s.challans.flatMap((c) => c.serials));
+  const positions = () =>
+    s.models.map(({ model }) => {
+      const rows = s.stock.filter((x) => x.model === model),
+        sum = (list) => list.reduce((n, x) => n + x.qty, 0);
+      const faulty = sum(rows.filter((x) => x.condition === "Faulty")),
+        received = sum(s.challans.filter((x) => x.model === model)),
+        reserved =
+          sum(s.deliveries.filter((x) => x.model === model)) -
+          received +
+          holds
+            .filter((l) => l.model === model)
+            .reduce((n, l) => n + l.qty - l.sent, 0),
+        balance = sum(rows) - faulty - received;
+      return {
+        model,
+        balance,
+        reserved,
+        available: balance - reserved,
+        faulty,
+      };
+    });
+  const stock = positions();
   if (a === "view" || a === "file") {
     const data = {
       me: clean(u),
@@ -311,6 +327,70 @@ function api(s, b, key, res) {
       check(admin && !known(model));
       s.models.push(fields("type", "brand", "model"));
       break;
+    case "correct": {
+      check(admin);
+      const old = s.stock[id - 1];
+      check(
+        old && (old.history?.length || 0) === b.version,
+        "Entry changed. Refresh before editing.",
+      );
+      check(
+        note.trim() && valid(qty) && known(model),
+        "Select a catalogue model, positive quantity and correction reason",
+      );
+      check(
+        serials.length <= 100 &&
+          serials.length <= qty &&
+          (old.qty > 0 || !serials.length),
+        "Check serial count",
+      );
+      const other = new Set(
+        s.stock.filter((y) => y !== old).flatMap((y) => y.serials),
+      );
+      for (const z of old.serials)
+        if (allocated.has(z) || locked.has(z))
+          check(
+            model === old.model && serials.includes(z),
+            "Cannot change a reserved or received serial: " + z,
+          );
+      for (const z of serials)
+        check(
+          !other.has(z) && (!allocated.has(z) || old.serials.includes(z)),
+          "Duplicate or received serial: " + z,
+        );
+      const { history = [], ...before } = old;
+      s.stock[id - 1] = {
+        ...before,
+        model,
+        qty: old.qty < 0 ? -qty : qty,
+        serials,
+        history: [...history, { before, ...stamp, reason: note }],
+      };
+      for (const pos of positions().filter((y) =>
+        [model, old.model].includes(y.model),
+      )) {
+        const rows = s.stock.filter((y) => y.model === pos.model);
+        check(
+          pos.available >= 0 && pos.faulty >= 0,
+          "Correction conflicts with reserved or received stock",
+        );
+        for (const condition of ["New", "Used-good", "Faulty"])
+          check(
+            rows
+              .filter((y) => y.condition === condition)
+              .reduce((n, y) => n + y.qty - y.serials.length, 0) >= 0,
+            "Correction conflicts with an existing stock adjustment",
+          );
+        check(
+          rows
+            .filter((y) => y.condition !== "Faulty")
+            .flatMap((y) => y.serials)
+            .filter((z) => !allocated.has(z)).length <= pos.balance,
+          "Serial count exceeds remaining balance",
+        );
+      }
+      break;
+    }
     case "stock":
     case "adjust": {
       const adjust = a === "adjust";
@@ -371,9 +451,23 @@ function api(s, b, key, res) {
     }
     case "request": {
       check(eng && dest(b.station) && Array.isArray(b.lines) && b.lines.length);
-      const lines = b.lines.map(({ model, qty }) => {
+      const lines = b.lines.map(({ model, qty, serials = "" }) => {
         check(known(model) && valid(+qty), "Check model and quantity");
-        return { model, qty: +qty, sent: 0 };
+        const ids = String(serials)
+          .toUpperCase()
+          .split(/[\s,]+/)
+          .filter(Boolean);
+        check(
+          !ids.length ||
+            (ids.length === +qty && new Set(ids).size === ids.length),
+          "Supply one unique serial per unit or leave blank",
+        );
+        return {
+          ...s.models.find((m) => m.model === model),
+          serials: ids,
+          qty: +qty,
+          sent: 0,
+        };
       });
       check(
         new Set(lines.map((l) => l.model)).size === lines.length,
@@ -411,6 +505,31 @@ function api(s, b, key, res) {
           (note.trim() || b.decision === "Approve"),
         "Enter a decision reason",
       );
+      if (u.role === "Procurement" && b.decision === "Approve") {
+        for (const l of r.lines) {
+          const item = s.models.find((y) => y.model === l.model);
+          check(
+            item &&
+              (!l.brand || l.brand === item.brand) &&
+              (!l.type || l.type === item.type) &&
+              stock.find((y) => y.model === l.model).available >= l.qty,
+            "Catalogue mismatch or insufficient available stock: " + l.model,
+          );
+          for (const z of l.serials || [])
+            check(
+              !locked.has(z) &&
+                !allocated.has(z) &&
+                s.stock.some(
+                  (y) =>
+                    y.model === l.model &&
+                    y.condition !== "Faulty" &&
+                    y.serials.includes(z),
+                ),
+              "Unavailable or mismatched serial: " + z,
+            );
+        }
+        r.reserved = true;
+      }
       r.decisions.push({ ...stamp, note, decision: b.decision });
       r.status =
         b.decision === "Approve"
@@ -432,7 +551,7 @@ function api(s, b, key, res) {
       check(
         valid(qty) &&
           qty <= line.qty - line.sent &&
-          qty <= stock.find((y) => y.model === model).available,
+          (r.reserved || qty <= stock.find((y) => y.model === model).available),
         "Insufficient available or approved units",
       );
       line.sent += qty;
@@ -448,6 +567,7 @@ function api(s, b, key, res) {
         address: dest(r.station).address,
         model,
         qty,
+        serials: line.serials?.slice(line.sent - qty, line.sent) || [],
         received: 0,
         note,
         issues: [],
@@ -469,7 +589,8 @@ function api(s, b, key, res) {
       for (const z of serials) {
         const batch = s.stock.find((y) => y.serials.includes(z));
         check(
-          !used.has(z) &&
+          (d.serials?.length ? d.serials.includes(z) : !locked.has(z)) &&
+            !used.has(z) &&
             (!batch ||
               (batch.model === d.model && batch.condition !== "Faulty")),
           "Allocated, faulty or incorrect serial: " + z,
