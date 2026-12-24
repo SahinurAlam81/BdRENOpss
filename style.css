@@ -389,3 +389,37 @@ article {
   color: #087967;
   margin-top: 4px;
 }
+.lookup,
+.stockActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.lookup input {
+  min-width: 0;
+}
+.stockActions {
+  position: sticky;
+  bottom: -22px;
+  background: white;
+  padding: 12px 0;
+  border-top: 1px solid #dae4ef;
+}
+.person[hidden] {
+  display: none;
+}
+.person > div {
+  min-width: 0;
+}
+#serialCount {
+  display: block;
+  color: #096956;
+  font-weight: 600;
+}
+#stockResults {
+  overflow: auto;
+}
+#stockResults td {
+  max-width: 320px;
+}

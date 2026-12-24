@@ -314,6 +314,10 @@ function api(s, b, key, res) {
     case "stock":
     case "adjust": {
       const adjust = a === "adjust";
+      check(
+        serials.length <= 100,
+        "Maximum 100 serial numbers per stock entry",
+      );
       if (store && !adjust && !known(model)) {
         s.models.push(fields("type", "brand", "model"));
       }

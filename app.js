@@ -34,6 +34,7 @@ const roles = [
 const title = (k) =>
   ({
     qty: "Quantity",
+    serials: "Serial Number",
     id: "Reference",
     off: "Weekly off days (e.g. Fri Sat)",
     card: "ID card number",
@@ -476,16 +477,27 @@ function render() {
         ) +
         box(
           "Stock entries and adjustments",
-          table(data.entries, [
-            "date",
-            "model",
-            "condition",
-            "qty",
-            "location",
-            "serials",
-            "actor",
-            "note",
-          ]),
+          searchBar("Search model, brand, type, serial number or location") +
+            '<div id="stockResults">' +
+            table(
+              data.entries.map((entry) => ({
+                ...data.models.find((m) => m.model === entry.model),
+                ...entry,
+              })),
+              [
+                "type",
+                "brand",
+                "date",
+                "model",
+                "condition",
+                "qty",
+                "location",
+                "serials",
+                "actor",
+                "note",
+              ],
+            ) +
+            "</div>",
         ) +
         box(
           "Reservations",
@@ -569,39 +581,47 @@ function render() {
         );
       break;
     case "Our Team":
-      html = data.team
-        .map(({ title, members }) =>
-          box(
-            title + " · " + members.length,
-            '<div class="directory">' +
-              members
-                .map(({ name, designation, station, photo }) => {
-                  const initials = name
-                    .trim()
-                    .split(/\s+/)
-                    .slice(0, 2)
-                    .map((word) => word[0])
-                    .join("")
-                    .toUpperCase();
-                  return (
-                    '<div class="person"><span class="avatar" data-photo="' +
-                    esc(photo) +
-                    '">' +
-                    esc(initials) +
-                    "</span><div><strong>" +
-                    esc(name) +
-                    "</strong><small>" +
-                    esc(designation) +
-                    "</small><small>" +
-                    esc(station) +
-                    "</small></div></div>"
-                  );
-                })
-                .join("") +
-              "</div>",
-          ),
-        )
-        .join("");
+      html =
+        searchBar("Search by name or station") +
+        data.team
+          .map(({ title, members }) =>
+            box(
+              title + " · " + members.length,
+              '<div class="directory">' +
+                members
+                  .map(
+                    ({ name, designation, station, photo, phone, email }) => {
+                      const initials = name
+                        .trim()
+                        .split(/\s+/)
+                        .slice(0, 2)
+                        .map((word) => word[0])
+                        .join("")
+                        .toUpperCase();
+                      return (
+                        '<div class="person"><span class="avatar" data-photo="' +
+                        esc(photo) +
+                        '">' +
+                        esc(initials) +
+                        "</span><div><strong>" +
+                        esc(name) +
+                        "</strong><small>" +
+                        esc(designation) +
+                        "</small><small>" +
+                        esc(station) +
+                        "</small><small>Phone: " +
+                        esc(phone || "—") +
+                        "</small><small>Email: " +
+                        esc(email || "—") +
+                        "</small></div></div>"
+                      );
+                    },
+                  )
+                  .join("") +
+                "</div>",
+            ),
+          )
+          .join("");
       break;
     case "My Profile":
       html = box(
@@ -807,20 +827,30 @@ function openForm(a, id) {
         (a === "stock"
           ? suggest("model", "Equipment model", models()) +
             '<div id="modelDetails"><small>For a new model, enter its type and brand to add it to the catalogue.</small>' +
-            row(f("type", "text", "", false, "Equipment type"), f("brand")) +
+            row(
+              '<label>Equipment type<input name="type" required placeholder="Core Router, Distribution Switch, AS, AP…" list="deviceTypes"><datalist id="deviceTypes">' +
+                [
+                  ...new Set([
+                    "Core Router",
+                    "Distribution Switch",
+                    "AS",
+                    "AP",
+                    ...data.models.map((m) => m.type),
+                  ]),
+                ]
+                  .map((t) => '<option value="' + esc(t) + '"></option>')
+                  .join("") +
+                "</datalist></label>",
+              f("brand"),
+            ) +
             "</div>"
           : f("model", models())) +
         row(qty, f("condition", ["New", "Used-good", "Faulty"])) +
         f("location") +
         f("date", "date", date()) +
         (a === "stock"
-          ? f(
-              "serials",
-              "area",
-              "",
-              true,
-              "Serials (optional, comma separated)",
-            )
+          ? f("serials", "area", "", true, "Serial Number (optional)") +
+            '<small>Paste up to 100 serial numbers for the same model, brand and type. Separate with commas or new lines.</small><output id="serialCount" aria-live="polite"></output>'
           : "<p>Reduce unnumbered units only. Explain the correction below.</p>") +
         note;
       break;
@@ -909,8 +939,9 @@ function openForm(a, id) {
       break;
   }
   record = id;
+  const inventory = ["stock", "adjust"].includes(a);
   modal.innerHTML =
-    btn("Close", "close") +
+    (inventory ? "" : btn("Close", "close")) +
     "<h2>" +
     esc(
       {
@@ -935,6 +966,15 @@ function openForm(a, id) {
           .map((y) => linkFile(y.file, "Previous attachment"))
           .join("")
       : form(a, h, label));
+  if (inventory) {
+    const submit = modal.querySelector("form > button:not([type])");
+    submit.className = "primary";
+    const footer = document.createElement("footer");
+    footer.className = "stockActions";
+    footer.innerHTML = btn("Close", "close");
+    submit.replaceWith(footer);
+    footer.append(submit);
+  }
   modal.showModal();
 }
 function documentPrint(a, id) {
@@ -1210,7 +1250,66 @@ function exportReport(a) {
   link.download = report + ".xml";
   link.click();
 }
+function searchBar(placeholder) {
+  return (
+    '<form data-action="search" class="lookup"><input type="search" name="query" aria-label="' +
+    placeholder +
+    '" placeholder="' +
+    placeholder +
+    '"><button>Search</button></form><p id="searchMessage" role="status"></p>'
+  );
+}
+function searchRows(value) {
+  const query = value.trim().toLowerCase();
+  const team = page === "Our Team";
+  const rows = [
+    ...document.querySelectorAll(team ? ".person" : "#stockResults tbody tr"),
+  ];
+  let count = 0;
+  for (const row of rows) {
+    const fields = team
+      ? [row.querySelector("strong"), row.querySelectorAll("small")[1]]
+      : row.cells;
+    row.hidden = ![...fields].some((cell) =>
+      cell.textContent.toLowerCase().includes(query),
+    );
+    if (!row.hidden) count++;
+  }
+  for (const group of document.querySelectorAll(".directory")) {
+    const visible = group.querySelectorAll(".person:not([hidden])").length;
+    group.closest(".box").hidden = !visible;
+    const heading = group.previousElementSibling;
+    heading.textContent = heading.textContent.split(" · ")[0] + " · " + visible;
+  }
+  $("#searchMessage").textContent = query
+    ? count
+      ? count + " matches"
+      : "No matches found."
+    : "";
+}
 document.oninput = (e) => {
+  if (e.target.name === "query") return searchRows(e.target.value);
+  if ($("#serialCount") && ["serials", "qty"].includes(e.target.name)) {
+    const { serials, qty } = e.target.form.elements;
+    const values = serials.value
+      .trim()
+      .toUpperCase()
+      .split(/[\s,]+/)
+      .filter(Boolean);
+    if (e.target === qty) qty.dataset.manual = qty.value ? "yes" : "";
+    if (!qty.dataset.manual) qty.value = values.length || "";
+    const error =
+      values.length > 100
+        ? "Maximum 100 serial numbers per entry."
+        : new Set(values).size !== values.length
+          ? "Duplicate serial number."
+          : values.length > Number(qty.value)
+            ? "Quantity must cover all serial numbers."
+            : "";
+    serials.setCustomValidity(error);
+    $("#serialCount").textContent =
+      values.length + " / 100 serial numbers. " + error;
+  }
   const details = $("#modelDetails");
   if (details && e.target.name === "model") {
     const exists = models().some(
@@ -1282,6 +1381,7 @@ document.onsubmit = async (e) => {
     action = el.dataset.action,
     fd = new FormData(el),
     b = Object.fromEntries(fd);
+  if (action === "search") return searchRows(b.query);
   if (action === "filter") {
     filters = b;
     return render();

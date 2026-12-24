@@ -165,7 +165,33 @@ try {
     ordered.map((m) => m.name),
     sample.map((m) => m.name).reverse(),
   );
-  assert.ok(ordered.every((m) => !("email" in m)));
+  assert.ok(ordered.every((m) => m.email === "private" && !("username" in m)));
+  assert.ok(
+    team
+      .flatMap((g) => g.members)
+      .some((m) => m.phone === "01" && m.email === "user7@example.org"),
+  );
+  const batch = {
+    date,
+    model: "Bulk",
+    brand: "Example",
+    type: "Core Router",
+    location: "A",
+    condition: "New",
+    qty: 100,
+    serials: Array.from({ length: 100 }, (_, i) => "SN-" + i).join("\n"),
+  };
+  await assert.rejects(
+    send(6, "stock", {
+      ...batch,
+      qty: 101,
+      serials: batch.serials + ",SN-100",
+    }),
+    /Maximum 100/,
+  );
+  await send(6, "stock", batch);
+  assert.equal((await send(6, "view")).entries.at(-1).serials.length, 100);
+  await assert.rejects(send(6, "stock", batch), /already recorded/);
   console.log("Workflow and directory checks passed");
 } finally {
   child.kill();

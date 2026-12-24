@@ -29,6 +29,8 @@ export function directory(users) {
       designation,
       station: x.station,
       photo: x.photo,
+      phone: x.phone,
+      email: x.email,
     });
   }
   for (const group of groups)
