@@ -378,21 +378,16 @@ function typeBalances() {
   const balances = new Map(
     data.stock.map((item) => [item.model, item.balance]),
   );
+  const entered = new Set(data.entries.map((entry) => entry.model));
   for (const model of data.models) {
+    if (!entered.has(model.model)) continue;
     const name = model.type.trim().replace(/\s+/g, " ");
     const key = name.toLowerCase();
     const group = totals.get(key) || { name, total: 0 };
     group.total += balances.get(model.model) || 0;
     totals.set(key, group);
   }
-  for (const name of ["AP", "Switch", "Router"]) {
-    if (
-      ![...totals.keys()].some(
-        (k) => k === name.toLowerCase() || k.endsWith(" " + name.toLowerCase()),
-      )
-    )
-      totals.set(name.toLowerCase(), { name, total: 0 });
-  }
+  if (!totals.size) return "";
   return box(
     "Balance by equipment type",
     '<div class="grid">' +
