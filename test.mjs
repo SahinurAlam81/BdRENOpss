@@ -1,3 +1,4 @@
+import { directory } from "./team.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -133,7 +134,39 @@ try {
   };
   await send(7, "work", task);
   assert.match((await send(7, "work", task)).warning, /Overlapping/);
-  console.log("Workflow checks passed");
+  const team = (await send(7, "view")).team;
+  assert.equal(team.flatMap((g) => g.members).length, 8);
+  assert.equal(team[0].title, "General Manager (GM)");
+  assert.equal(team[1].title, "Manager");
+  assert.equal(team[2].title, "NMSS");
+  assert.equal(team[3].title, "Others");
+  assert.equal((await send(0, "view")).team, undefined);
+  const sample = [
+    "Other",
+    "NMSS",
+    "Sub-Assistant NE",
+    "Assistant NE",
+    "Sr. Network Engineer",
+    "Manager",
+    "GM",
+  ].map((designation) => ({
+    active: true,
+    hasLoggedIn: true,
+    designation,
+    name: designation,
+    email: "private",
+  }));
+  const ordered = directory([
+    ...sample,
+    { ...sample[0], active: false },
+    { ...sample[0], hasLoggedIn: false },
+  ]).flatMap((g) => g.members);
+  assert.deepEqual(
+    ordered.map((m) => m.name),
+    sample.map((m) => m.name).reverse(),
+  );
+  assert.ok(ordered.every((m) => !("email" in m)));
+  console.log("Workflow and directory checks passed");
 } finally {
   child.kill();
 }

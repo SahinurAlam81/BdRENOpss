@@ -370,6 +370,7 @@ function render() {
     "Challans",
     "Daily Work",
     "Reports",
+    "Our Team",
     "Workflow Overview",
     admin && "Administration",
     "My Profile",
@@ -567,6 +568,41 @@ function render() {
           ),
         );
       break;
+    case "Our Team":
+      html = data.team
+        .map(({ title, members }) =>
+          box(
+            title + " · " + members.length,
+            '<div class="directory">' +
+              members
+                .map(({ name, designation, station, photo }) => {
+                  const initials = name
+                    .trim()
+                    .split(/\s+/)
+                    .slice(0, 2)
+                    .map((word) => word[0])
+                    .join("")
+                    .toUpperCase();
+                  return (
+                    '<div class="person"><span class="avatar" data-photo="' +
+                    esc(photo) +
+                    '">' +
+                    esc(initials) +
+                    "</span><div><strong>" +
+                    esc(name) +
+                    "</strong><small>" +
+                    esc(designation) +
+                    "</small><small>" +
+                    esc(station) +
+                    "</small></div></div>"
+                  );
+                })
+                .join("") +
+              "</div>",
+          ),
+        )
+        .join("");
+      break;
     case "My Profile":
       html = box(
         u.name,
@@ -668,6 +704,22 @@ function render() {
       : "") +
     html +
     "</section>";
+  for (const avatar of document.querySelectorAll(".avatar[data-photo]")) {
+    if (!avatar.dataset.photo) continue;
+    api({ action: "file", id: avatar.dataset.photo })
+      .then((blob) => {
+        if (!avatar.isConnected) return;
+        const img = new Image();
+        img.alt = "";
+        img.onload = () => {
+          URL.revokeObjectURL(img.src);
+          avatar.replaceChildren(img);
+        };
+        img.onerror = () => URL.revokeObjectURL(img.src);
+        img.src = URL.createObjectURL(blob);
+      })
+      .catch(() => {}); // Keep initials when an image is unavailable.
+  }
   if ($("#photo") && u.photo)
     api({ action: "file", id: u.photo }).then((blob) => {
       if ($("#photo"))

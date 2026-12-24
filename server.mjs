@@ -1,3 +1,4 @@
+import { directory } from "./team.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -58,6 +59,11 @@ function api(s, b, key, res) {
     user = (n) => s.users.find((x) => x.id === Number(n)),
     session = s.sessions[key],
     u = session?.until > Date.now() ? user(session.id) : null;
+  // Include users with sessions created before the directory was introduced.
+  for (const session of Object.values(s.sessions)) {
+    const member = user(session.id);
+    if (member) member.hasLoggedIn = true;
+  }
   const supervisors = s.users
     .filter((x) => x.active)
     .map(({ name, id }) => ({ name, id }));
@@ -90,6 +96,7 @@ function api(s, b, key, res) {
     return k;
   }
   const login = (x) => {
+    x.hasLoggedIn = true;
     for (const id in s.sessions)
       if (s.sessions[id].until < Date.now()) delete s.sessions[id];
     const k = token();
@@ -177,6 +184,7 @@ function api(s, b, key, res) {
   if (a === "view" || a === "file") {
     const data = {
       me: clean(u),
+      team: directory(s.users),
       supervisors,
       users: admin ? s.users.map(clean) : [],
       stations: nm
@@ -574,7 +582,7 @@ createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader(
       "Content-Security-Policy",
-      "default-src 'self'; frame-ancestors 'none'; object-src 'none'",
+      "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; object-src 'none'",
     );
     const path = req.url;
     if (["/", "/app.js", "/style.css"].includes(path)) {
