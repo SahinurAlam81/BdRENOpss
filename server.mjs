@@ -305,11 +305,35 @@ function api(s, b, key, res) {
     .split(/[\s,]+/)
     .filter(Boolean);
   check(new Set(serials).size === serials.length, "Repeated serial");
-  const typedModel = String(b.model || "").trim();
-  const model =
-      s.models.find((x) => x.model.toLowerCase() === typedModel.toLowerCase())
-        ?.model || typedModel,
-    known = (m) => s.models.some((x) => x.model === m);
+  // Existing ledger records use model as their stable catalogue key.
+  // Keep those keys intact and disambiguate new variants only.
+  const known = (key) => s.models.some((x) => x.model === key);
+  let model = b.model;
+  function catalogueKey() {
+    const item = fields("model", "brand", "type");
+    const normalize = (v) => v.trim().replace(/\s+/g, " ").toLowerCase();
+    const sameName = s.models.filter(
+      (x) => normalize(x.modelName || x.model) === normalize(item.model),
+    );
+    const match = sameName.find(
+      (x) =>
+        normalize(x.brand) === normalize(item.brand) &&
+        normalize(x.type) === normalize(item.type),
+    );
+    if (match) {
+      check(a !== "model", "This model, brand and type already exist");
+      return match.model;
+    }
+    const name = sameName[0]?.modelName || sameName[0]?.model || item.model;
+    let key = name;
+    if (sameName.length || known(key)) {
+      const base = [name, item.brand, item.type].join(" · ");
+      key = base;
+      for (let i = 2; known(key); i++) key = base + " (" + i + ")";
+    }
+    s.models.push({ ...item, modelName: name, model: key });
+    return key;
+  }
   const r = req(id),
     d = s.deliveries[id - 1],
     c = s.challans[id - 1],
@@ -385,8 +409,8 @@ function api(s, b, key, res) {
       break;
     }
     case "model":
-      check(admin && !known(model));
-      s.models.push(fields("type", "brand", "model"));
+      check(admin);
+      catalogueKey();
       break;
     case "correct": {
       check(admin);
@@ -470,9 +494,8 @@ function api(s, b, key, res) {
         serials.length <= 100,
         "Maximum 100 serial numbers per stock entry",
       );
-      if (store && !known(model)) {
-        s.models.push(fields("type", "brand", "model"));
-      }
+      check(store);
+      model = catalogueKey();
       check(
         store &&
           known(model) &&

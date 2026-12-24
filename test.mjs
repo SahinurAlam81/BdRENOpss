@@ -92,6 +92,8 @@ try {
   });
   await send(1, "stock", {
     model: " ap ",
+    type: "Network",
+    brand: "Test",
     date,
     qty: 1,
     location: "A",
@@ -233,6 +235,8 @@ try {
   assert.equal((await send(1, "view")).stock[0].balance, 106);
   await send(6, "stock", {
     model: "Bulk",
+    type: "Core Router",
+    brand: "Example",
     location: "A",
     qty: 2,
     date,
@@ -241,6 +245,8 @@ try {
   });
   await send(6, "stock", {
     model: "Bulk",
+    type: "Core Router",
+    brand: "Example",
     location: "B",
     qty: 1,
     date,
@@ -313,6 +319,45 @@ try {
     (await send(3, "view")).requests.at(-1).history.at(-1).status,
     "Returned",
   );
+  const huawei = {
+    date,
+    location: "A",
+    qty: 2,
+    model: "Huawei",
+    brand: "Huawei",
+    type: "Core Router",
+    condition: "New",
+  };
+  await send(1, "stock", { ...huawei, serials: "R1 R2" });
+  await send(6, "stock", {
+    ...huawei,
+    type: "Distribution Switch",
+    serials: "S1 S2",
+  });
+  await send(6, "stock", {
+    ...huawei,
+    type: " distribution  switch ",
+    brand: "HUAWEI",
+    qty: 3,
+  });
+  await send(1, "stock", { ...huawei, brand: "Other", qty: 7 });
+  const view = await send(1, "view");
+  const variants = view.models.filter((m) => m.modelName === "Huawei");
+  assert.deepEqual(
+    variants.map((m) => view.stock.find((y) => y.model === m.model).available),
+    [2, 5, 7],
+  );
+  await assert.rejects(
+    send(1, "request", {
+      ...request,
+      lines: [{ model: variants[1].model, qty: 1, serials: "R1" }],
+    }),
+    /Not available/,
+  );
+  await send(1, "request", {
+    ...request,
+    lines: [{ model: variants[1].model, qty: 1, serials: "S1" }],
+  });
   console.log("Workflow and directory checks passed");
 } finally {
   child.kill();

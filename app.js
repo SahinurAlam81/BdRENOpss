@@ -257,6 +257,17 @@ function login() {
 }
 const linkFile = (id, label = "View file") =>
   id ? btn(label, "file", id) : "";
+function modelLabel(key, short = false) {
+  const item = data.models.find((m) => m.model === key);
+  if (!item) return key;
+  const name = item.modelName || item.model;
+  return short ? name : [name, item.brand, item.type].join(" · ");
+}
+function cellValue(x, k, cols) {
+  if (k === "at") return time(x[k]);
+  if (k === "model") return modelLabel(x.model, cols.includes("brand"));
+  return x[k];
+}
 const table = (rows, cols, actions) =>
   rows.length
     ? "<table><thead><tr>" +
@@ -268,9 +279,7 @@ const table = (rows, cols, actions) =>
           (x) =>
             "<tr>" +
             cols
-              .map(
-                (k) => "<td>" + esc(k === "at" ? time(x[k]) : x[k]) + "</td>",
-              )
+              .map((k) => "<td>" + esc(cellValue(x, k, cols)) + "</td>")
               .join("") +
             (actions ? "<td>" + actions(x) + "</td>" : "") +
             "</tr>",
@@ -286,7 +295,7 @@ const requestRows = () =>
     reference: "RQ-" + x.id,
     status: reqStatus(x),
     items: x.lines
-      .map((l) => l.model + " · " + l.sent + "/" + l.qty + " sent")
+      .map((l) => modelLabel(l.model) + " · " + l.sent + "/" + l.qty + " sent")
       .join("\n"),
   }));
 const deliveries = () =>
@@ -831,10 +840,7 @@ const line = (l = {}) =>
     "model",
     [
       ["", "Select equipment model"],
-      ...data.models.map((m) => [
-        m.model,
-        [m.model, m.brand, m.type].join(" · "),
-      ]),
+      ...data.models.map((m) => [m.model, modelLabel(m.model)]),
     ],
     l.model,
     false,
@@ -930,10 +936,7 @@ function openForm(a, id) {
         "</p>" +
         f(
           "model",
-          data.models.map((m) => [
-            m.model,
-            [m.model, m.brand, m.type].join(" · "),
-          ]),
+          data.models.map((m) => [m.model, modelLabel(m.model)]),
           entry.model,
         ) +
         f("qty", "number", Math.abs(entry.qty)) +
@@ -952,8 +955,10 @@ function openForm(a, id) {
     }
     case "stock":
       h =
-        suggest("model", "Equipment model", models()) +
-        '<div id="modelDetails"><small>For a new model, enter its type and brand to add it to the catalogue.</small>' +
+        suggest("model", "Equipment model", [
+          ...new Set(data.models.map((m) => m.modelName || m.model)),
+        ]) +
+        '<div id="modelDetails"><small>Stock is tracked separately for each model, equipment type and brand.</small>' +
         row(
           '<label>Equipment type<input name="type" required placeholder="Core Router, Distribution Switch, AS, AP…" list="deviceTypes"><datalist id="deviceTypes">' +
             [
@@ -968,7 +973,9 @@ function openForm(a, id) {
               .map((t) => '<option value="' + esc(t) + '"></option>')
               .join("") +
             "</datalist></label>",
-          f("brand"),
+          suggest("brand", "Brand", [
+            ...new Set(data.models.map((m) => m.brand)),
+          ]),
         ) +
         "</div>" +
         row(qty, f("condition", ["New", "Used-good", "Faulty"])) +
@@ -1037,7 +1044,9 @@ function openForm(a, id) {
         table(r.lines, ["model", "brand", "type", "serials", "qty", "sent"]) +
         f(
           "model",
-          r.lines.filter((l) => l.sent < l.qty).map((l) => l.model),
+          r.lines
+            .filter((l) => l.sent < l.qty)
+            .map((l) => [l.model, modelLabel(l.model)]),
         ) +
         qty +
         note;
@@ -1048,7 +1057,7 @@ function openForm(a, id) {
         esc(
           d.station +
             " · " +
-            d.model +
+            modelLabel(d.model) +
             " · " +
             (d.qty - d.received) +
             " outstanding" +
@@ -1335,7 +1344,7 @@ function reports(store) {
     f(
       k,
       k === "model"
-        ? models()
+        ? models().map((key) => [key, modelLabel(key)])
         : [...new Set(rows.map((x) => x[k]).filter(Boolean))],
       filters[k],
       true,
@@ -1436,7 +1445,7 @@ function exportReport(a) {
     [meta],
     [summary],
     cols.map(title),
-    ...rows.map((x) => cols.map((k) => (k === "at" ? time(x[k]) : x[k]))),
+    ...rows.map((x) => cols.map((k) => cellValue(x, k, cols))),
   ]
     .map(
       (r) =>
@@ -1523,16 +1532,6 @@ document.oninput = (e) => {
     serials.setCustomValidity(error);
     $("#serialCount").textContent =
       values.length + " / 100 serial numbers. " + error;
-  }
-  const details = $("#modelDetails");
-  if (details && e.target.name === "model") {
-    const exists = models().some(
-      (m) => m.toLowerCase() === e.target.value.trim().toLowerCase(),
-    );
-    details.hidden = exists;
-    details
-      .querySelectorAll("input")
-      .forEach((input) => (input.disabled = exists));
   }
 };
 document.onchange = (e) => {
