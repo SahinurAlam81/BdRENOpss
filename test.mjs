@@ -61,6 +61,8 @@ try {
       address: "Test",
       id,
       role,
+      canRequest: id === 2,
+      canStock: id === 6,
       station: id === 7 ? "Campus" : "BdREN",
       status: "Active",
       date,
@@ -358,6 +360,34 @@ try {
     ...request,
     lines: [{ model: variants[1].model, qty: 1, serials: "S1" }],
   });
+  const access = {
+    id: 6,
+    station: "BdREN",
+    role: "Store Officer",
+    status: "Active",
+    date,
+    start: "09:00",
+    end: "17:00",
+    off: "Fri Sat",
+  };
+  await send(1, "user", access);
+  await send(6, "login", { username: "user6", password });
+  await assert.rejects(send(6, "stock", huawei));
+  await send(1, "user", { ...access, canRequest: true });
+  await send(6, "login", { username: "user6", password });
+  await send(6, "request", { ...request, mode: "Draft" });
+  await assert.rejects(send(6, "stock", huawei));
+  await send(1, "user", {
+    ...access,
+    id: 2,
+    role: "Network Engineer",
+    canStock: true,
+  });
+  await send(2, "login", { username: "user2", password });
+  await assert.rejects(send(2, "request", request));
+  await assert.rejects(send(2, "availability"));
+  await send(2, "stock", huawei);
+  assert.equal((await send(2, "view")).me.canStock, true);
   console.log("Workflow and directory checks passed");
 } finally {
   child.kill();

@@ -341,11 +341,14 @@ const documentsFor = (x) =>
 const reqActs = (x) =>
   btn("Details", "info", x.id) +
   documentsFor(x) +
-  (x.owner === u.id &&
+  (u.canRequest &&
+  x.owner === u.id &&
   ["Draft", "Returned", "Ready for Dispatch"].includes(x.status)
     ? btn(x.status === "Draft" ? "Edit draft" : "Revise", "request", x.id)
     : "") +
-  (x.status === "Pending " + u.role ? btn("Review", "review", x.id) : "") +
+  (x.owner !== u.id && x.status === "Pending " + u.role
+    ? btn("Review", "review", x.id)
+    : "") +
   (["Store Officer", "Admin"].includes(u.role) &&
   ["Ready for Dispatch", "Partially Dispatched"].includes(x.status)
     ? btn("Dispatch", "dispatch", x.id)
@@ -370,15 +373,52 @@ async function refresh() {
   u = data.me;
   render();
 }
+function typeBalances() {
+  const totals = new Map();
+  const balances = new Map(
+    data.stock.map((item) => [item.model, item.balance]),
+  );
+  for (const model of data.models) {
+    const name = model.type.trim().replace(/\s+/g, " ");
+    const key = name.toLowerCase();
+    const group = totals.get(key) || { name, total: 0 };
+    group.total += balances.get(model.model) || 0;
+    totals.set(key, group);
+  }
+  for (const name of ["AP", "Switch", "Router"]) {
+    if (
+      ![...totals.keys()].some(
+        (k) => k === name.toLowerCase() || k.endsWith(" " + name.toLowerCase()),
+      )
+    )
+      totals.set(name.toLowerCase(), { name, total: 0 });
+  }
+  return box(
+    "Balance by equipment type",
+    '<div class="grid">' +
+      [...totals.values()]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map(
+          ({ name, total }) =>
+            '<button type="button" data-a="nav" data-id="Store Inventory">' +
+            esc(name) +
+            "<strong>" +
+            total +
+            "</strong></button>",
+        )
+        .join("") +
+      "</div>",
+  );
+}
 function render() {
   if (!u) {
     paper.innerHTML = "";
     return login();
   }
   const admin = u.role === "Admin",
-    store = admin || u.role === "Store Officer",
+    store = admin || u.role === "Store Officer" || u.canStock,
     review = roles.slice(1, 4).includes(u.role),
-    canRequest = admin || u.role === roles[0];
+    canRequest = u.canRequest;
   const nav = [
     "Dashboard",
     store && "Store Inventory",
@@ -444,6 +484,7 @@ function render() {
   switch (page) {
     case "Dashboard":
       html =
+        (store ? typeBalances() : "") +
         '<div class="grid">' +
         cards
           .map(
@@ -480,7 +521,7 @@ function render() {
       break;
     case "Store Inventory":
       html =
-        add("Stock entry", "stock") +
+        (u.canStock ? add("Stock entry", "stock") : "") +
         box(
           "Receipt-based usable balance",
           "<p>Final approval reduces Available. Device Receive reduces Balance. Admins can correct mistakes with Edit.</p>" +
@@ -662,6 +703,13 @@ function render() {
           table(
             data.users.map((x) => ({
               ...x,
+              permissions:
+                [
+                  (x.id === 1 || x.canRequest) && "Requisition",
+                  (x.id === 1 || x.canStock) && "Stock entry",
+                ]
+                  .filter(Boolean)
+                  .join(", ") || "—",
               station:
                 x.station ||
                 (x.requestedStation ? "Requested: " + x.requestedStation : ""),
@@ -679,6 +727,7 @@ function render() {
               "designation",
               "card",
               "role",
+              "permissions",
               "station",
               "status",
             ],
@@ -850,6 +899,11 @@ function openForm(a, id) {
           f("status", ["Active", "Inactive"], x.active ? "Active" : "Inactive"),
           f("role", roles, x.role),
         ) +
+        '<fieldset class="permissions"><legend>Permissions</legend><label><input type="checkbox" name="canRequest" ' +
+        (x.id === 1 || x.canRequest ? "checked" : "") +
+        '> Create and revise requisitions</label><label><input type="checkbox" name="canStock" ' +
+        (x.id === 1 || x.canStock ? "checked" : "") +
+        "> Add stock entries</label><small>Stock entry includes viewing inventory. Dispatch and corrections remain role-based.</small></fieldset>" +
         (x.requestedStation
           ? "<p>Requested station: " + esc(x.requestedStation) + "</p>"
           : "") +
@@ -1657,6 +1711,10 @@ document.onsubmit = async (e) => {
   if (button.disabled) return;
   button.disabled = true;
   try {
+    if (action === "user") {
+      b.canRequest = fd.has("canRequest");
+      b.canStock = fd.has("canStock");
+    }
     if (action === "correct")
       b.version = data.entries[record - 1].history?.length || 0;
     if (action === "request") {

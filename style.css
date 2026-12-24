@@ -480,3 +480,21 @@ textarea[name="requestedSerials"] {
 #stockResults tbody + tbody {
   border-top: 2px solid #c8d9e4;
 }
+.permissions {
+  border: 1px solid #cedee6;
+  border-radius: 12px;
+  padding: 8px 16px 14px;
+}
+.permissions legend {
+  font-weight: 650;
+}
+.permissions label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.permissions input {
+  width: 18px;
+  height: 18px;
+  accent-color: #087967;
+}

@@ -163,7 +163,9 @@ function api(s, b, key, res) {
     has = (...r) => admin || r.includes(u.role),
     store = has("Store Officer"),
     nm = u.role === "NMSS",
-    canRequest = has("Network Engineer"),
+    canRequest = (admin && u.id === 1) || u.canRequest === true,
+    canStock = (admin && u.id === 1) || u.canStock === true,
+    inventory = store || canStock,
     all = has("Manager", "GM", "Procurement", "Store Officer");
   const req = (n) => s.requests[n - 1],
     dest = (n) => s.stations.find((x) => x.name === n);
@@ -260,7 +262,7 @@ function api(s, b, key, res) {
   }
   if (a === "view" || a === "file") {
     const data = {
-      me: clean(u),
+      me: { ...clean(u), canRequest, canStock },
       team: directory(s.users),
       supervisors,
       users: admin ? s.users.map(clean) : [],
@@ -268,8 +270,8 @@ function api(s, b, key, res) {
         ? s.stations.filter((x) => x.name === u.station)
         : s.stations,
       models: s.models,
-      stock: store ? stock : [],
-      entries: store ? s.stock : [],
+      stock: inventory ? stock : [],
+      entries: inventory ? s.stock : [],
       requests: s.requests.filter(visible),
       deliveries: s.deliveries.filter(visible),
       challans: s.challans.filter(visible),
@@ -389,6 +391,8 @@ function api(s, b, key, res) {
         .sort((a, b) => b.date.localeCompare(a.date));
       Object.assign(x, {
         role: b.role,
+        canRequest: b.canRequest === true,
+        canStock: b.canStock === true,
         station: b.station,
         supervisor: Number(b.supervisor),
         active: b.status === "Active",
@@ -494,10 +498,10 @@ function api(s, b, key, res) {
         serials.length <= 100,
         "Maximum 100 serial numbers per stock entry",
       );
-      check(store);
+      check(canStock);
       model = catalogueKey();
       check(
-        store &&
+        canStock &&
           known(model) &&
           valid(qty) &&
           ["New", "Used-good", "Faulty"].includes(b.condition) &&
@@ -594,7 +598,8 @@ function api(s, b, key, res) {
     }
     case "review":
       check(
-        r.status === u.role &&
+        r.owner !== u.id &&
+          r.status === u.role &&
           ["Manager", "GM", "Procurement"].includes(u.role),
       );
       check(
