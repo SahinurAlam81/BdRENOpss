@@ -453,3 +453,10 @@ article {
   flex: 0;
   min-width: auto;
 }
+#lines .line label:has(textarea[name="requestedSerials"]) {
+  flex-basis: 100%;
+}
+textarea[placeholder][name="serials"],
+textarea[name="requestedSerials"] {
+  min-height: 8em;
+}

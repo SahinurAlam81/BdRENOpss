@@ -61,7 +61,10 @@ const btn = (label, a, id = "", cls = "") =>
   "</button>";
 const box = (h, v) => '<div class="box"><h3>' + esc(h) + "</h3>" + v + "</div>";
 function field(k, t = "text", v = "", optional = false, label = title(k)) {
-  const attr = ' name="' + k + '" ' + (optional ? "" : "required");
+  const placeholder = optional && ["serials", "requestedSerials"].includes(k)
+    ? ' placeholder="Paste up to 100 serial numbers for the same model, brand and type. Separate with commas or new lines."'
+    : "";
+  const attr = ' name="' + k + '" ' + (optional ? "" : "required") + placeholder;
   return (
     "<label>" +
     esc(label) +
@@ -921,7 +924,7 @@ function openForm(a, id) {
         f("location") +
         f("date", "date", date()) +
         f("serials", "area", "", true, "Serial Number (optional)") +
-        '<small>Paste up to 100 serial numbers for the same model, brand and type. Separate with commas or new lines.</small><output id="serialCount" aria-live="polite"></output>' +
+        '<output id="serialCount" aria-live="polite"></output>' +
         note;
       break;
     case "request":
