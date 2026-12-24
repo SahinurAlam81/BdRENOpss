@@ -979,7 +979,13 @@ function openForm(a, id) {
         ) +
         "</div>" +
         row(qty, f("condition", ["New", "Used-good", "Faulty"])) +
-        f("location") +
+        suggest(
+          "location",
+          "Location",
+          [...new Set(data.entries.map((entry) => entry.location))].sort((a, b) =>
+            a.localeCompare(b),
+          ),
+        ) +
         f("date", "date", date()) +
         f("serials", "area", "", true, "Serial Number (optional)") +
         '<output id="serialCount" aria-live="polite"></output>' +
