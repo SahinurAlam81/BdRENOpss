@@ -472,3 +472,11 @@ textarea[name="requestedSerials"] {
 #lines input:read-only {
   background: #e4f3ef;
 }
+#stockResults .equipment {
+  background: #f5f9fc;
+  font-weight: 600;
+  vertical-align: middle;
+}
+#stockResults tbody + tbody {
+  border-top: 2px solid #c8d9e4;
+}

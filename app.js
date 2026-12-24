@@ -496,32 +496,7 @@ function render() {
           "Stock entries and adjustments",
           searchBar("Search model, brand, type, serial number or location") +
             '<div id="stockResults">' +
-            table(
-              data.entries.map((entry, i) => ({
-                id: i + 1,
-                ...data.models.find((m) => m.model === entry.model),
-                ...entry,
-              })),
-              [
-                "type",
-                "brand",
-                "date",
-                "model",
-                "condition",
-                "qty",
-                "location",
-                "serials",
-                "actor",
-                "note",
-              ],
-              admin
-                ? (x) =>
-                    btn("Edit", "correct", x.id) +
-                    (x.history?.length
-                      ? btn("History", "corrections", x.id)
-                      : "")
-                : null,
-            ) +
+            stockLedger() +
             "</div>",
         ) +
         box(
@@ -982,8 +957,8 @@ function openForm(a, id) {
         suggest(
           "location",
           "Location",
-          [...new Set(data.entries.map((entry) => entry.location))].sort((a, b) =>
-            a.localeCompare(b),
+          [...new Set(data.entries.map((entry) => entry.location))].sort(
+            (a, b) => a.localeCompare(b),
           ),
         ) +
         f("date", "date", date()) +
@@ -1478,6 +1453,76 @@ function exportReport(a) {
   link.download = report + ".xml";
   link.click();
 }
+function stockLedger(query = "") {
+  const admin = u.role === "Admin";
+  const shared = ["type", "brand", "model"];
+  const detail = [
+    "date",
+    "condition",
+    "qty",
+    "location",
+    "serials",
+    "actor",
+    "note",
+  ];
+  const catalogue = new Map(data.models.map((item) => [item.model, item]));
+  const groups = new Map();
+  data.entries.forEach((entry, index) => {
+    const item = catalogue.get(entry.model);
+    const row = {
+      ...entry,
+      id: index + 1,
+      type: item?.type,
+      brand: item?.brand,
+      model: item?.modelName || entry.model,
+    };
+    if (
+      query &&
+      ![...shared, ...detail].some((k) =>
+        String(row[k] ?? "")
+          .toLowerCase()
+          .includes(query),
+      )
+    )
+      return;
+    if (!groups.has(entry.model)) groups.set(entry.model, []);
+    groups.get(entry.model).push(row);
+  });
+  if (!groups.size) return query ? "" : "<p>No stock entries yet.</p>";
+  const headings = [...shared, ...detail]
+    .map((k) => "<th>" + esc(title(k)) + "</th>")
+    .join("");
+  let html =
+    "<table><thead><tr>" +
+    headings +
+    (admin ? "<th>Actions</th>" : "") +
+    "</tr></thead>";
+  for (const rows of groups.values()) {
+    rows.sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+    html += "<tbody>";
+    rows.forEach((row, i) => {
+      html += "<tr>";
+      if (!i)
+        for (const k of shared)
+          html +=
+            '<td class="equipment" rowspan="' +
+            rows.length +
+            '">' +
+            esc(row[k]) +
+            "</td>";
+      for (const k of detail) html += "<td>" + esc(row[k]) + "</td>";
+      if (admin)
+        html +=
+          "<td>" +
+          btn("Edit", "correct", row.id) +
+          (row.history?.length ? btn("History", "corrections", row.id) : "") +
+          "</td>";
+      html += "</tr>";
+    });
+    html += "</tbody>";
+  }
+  return html + "</table>";
+}
 function searchBar(placeholder) {
   return (
     '<form data-action="search" class="lookup"><input type="search" name="query" aria-label="' +
@@ -1489,15 +1534,14 @@ function searchBar(placeholder) {
 }
 function searchRows(value) {
   const query = value.trim().toLowerCase();
-  const team = page === "Our Team";
-  const rows = [
-    ...document.querySelectorAll(team ? ".person" : "#stockResults tbody tr"),
-  ];
-  let count = 0;
-  for (const row of rows) {
-    const fields = team
-      ? [row.querySelector("strong"), row.querySelectorAll("small")[1]]
-      : row.cells;
+  const stock = $("#stockResults");
+  if (stock) stock.innerHTML = stockLedger(query);
+  let count = stock ? stock.querySelectorAll("tbody tr").length : 0;
+  for (const row of document.querySelectorAll(".person")) {
+    const fields = [
+      row.querySelector("strong"),
+      row.querySelectorAll("small")[1],
+    ];
     row.hidden = ![...fields].some((cell) =>
       cell.textContent.toLowerCase().includes(query),
     );
