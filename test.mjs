@@ -123,6 +123,7 @@ try {
     0,
   );
   await send(2, "request", {
+    from: "A",
     station: "Campus",
     purpose: "Upgrade",
     lines: [{ model, qty: 3, serials: "A B C" }],
@@ -230,7 +231,30 @@ try {
     note: "Wrong model and count",
   });
   assert.equal((await send(1, "view")).stock[0].balance, 106);
+  await send(6, "stock", {
+    model: "Bulk",
+    location: "A",
+    qty: 2,
+    date,
+    condition: "New",
+    serials: "X1 X2",
+  });
+  await send(6, "stock", {
+    model: "Bulk",
+    location: "B",
+    qty: 1,
+    date,
+    condition: "New",
+    serials: "Y1",
+  });
+  const { sources } = await send(2, "availability");
+  assert.deepEqual(
+    sources.map((y) => y.items.find((x) => x.model === "Bulk").available),
+    [2, 1],
+  );
+  await assert.rejects(send(7, "availability"));
   const request = {
+    from: "A",
     station: "Campus",
     purpose: "New lab",
     phone: "0100",
@@ -240,6 +264,28 @@ try {
     ],
   };
   await assert.rejects(send(6, "request", request));
+  await assert.rejects(
+    send(1, "request", {
+      ...request,
+      lines: [{ model: "Bulk", qty: 1, serials: "Y1" }],
+    }),
+    /Not available/,
+  );
+  await assert.rejects(
+    send(1, "request", {
+      ...request,
+      from: "B",
+      lines: [{ model: "Bulk", qty: 2 }],
+    }),
+    /Not available/,
+  );
+  await assert.rejects(
+    send(1, "request", {
+      ...request,
+      lines: [{ model, qty: 1, serials: "A" }],
+    }),
+    /Not available/,
+  );
   await send(1, "request", {
     ...request,
     mode: "Draft",

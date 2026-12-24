@@ -197,6 +197,67 @@ function api(s, b, key, res) {
       };
     });
   const stock = positions();
+  // Count approved quantities once, including the dispatched portion. Older
+  // reservations without a source are held against every possible location.
+  function sources(exclude = 0) {
+    const blocked = new Set(allocated);
+    const commitments = [];
+    for (const q of s.requests) {
+      if (q.id === exclude) continue;
+      if (q.reserved)
+        for (const line of q.lines) {
+          commitments.push({ ...line, from: q.from });
+          for (const serial of line.serials || []) blocked.add(serial);
+        }
+      else
+        for (const d of s.deliveries.filter((d) => d.req === q.id))
+          commitments.push(d);
+    }
+    return [...new Set(s.stock.map((x) => x.location))].map((location) => {
+      const items = s.models.map(({ model }) => {
+        const rows = s.stock.filter(
+          (y) =>
+            y.location === location &&
+            y.model === model &&
+            y.condition !== "Faulty",
+        );
+        const committed = commitments
+          .filter((c) => c.model === model && (!c.from || c.from === location))
+          .reduce((n, c) => n + c.qty, 0);
+        const available = rows.reduce((n, x) => n + x.qty, 0) - committed;
+        return {
+          model,
+          available,
+          serials: rows
+            .flatMap((y) => y.serials)
+            .filter((z) => !blocked.has(z)),
+        };
+      });
+      return { location, items };
+    });
+  }
+  function validateSource(from, lines, exclude = 0) {
+    const source = sources(exclude).find((x) => x.location === from);
+    check(source, "Choose a stock location");
+    for (const l of lines) {
+      const item = source.items.find((x) => x.model === l.model);
+      check(
+        item && item.available >= l.qty,
+        "Not available at " + from + ": " + l.model,
+      );
+      for (const z of l.serials || [])
+        check(item.serials.includes(z), "Not available: " + z);
+    }
+  }
+  if (a === "availability") {
+    check(canRequest);
+    const own = req(id);
+    return {
+      sources: sources(
+        own?.owner === u.id && own.status === "Ready for Dispatch" ? id : 0,
+      ),
+    };
+  }
   if (a === "view" || a === "file") {
     const data = {
       me: clean(u),
@@ -358,6 +419,7 @@ function api(s, b, key, res) {
           !other.has(z) && (!allocated.has(z) || old.serials.includes(z)),
           "Duplicate or received serial: " + z,
         );
+      const originalSources = sources();
       const { history = [], ...before } = old;
       s.stock[id - 1] = {
         ...before,
@@ -388,6 +450,18 @@ function api(s, b, key, res) {
             .filter((z) => !allocated.has(z)).length <= pos.balance,
           "Serial count exceeds remaining balance",
         );
+      }
+      for (const source of sources()) {
+        if (source.location !== old.location) continue;
+        for (const item of source.items) {
+          const previous = originalSources
+            .find((y) => y.location === source.location)
+            .items.find((y) => y.model === item.model);
+          check(
+            item.available >= Math.min(0, previous.available),
+            "Correction conflicts with location reservations",
+          );
+        }
       }
       break;
     }
@@ -425,7 +499,8 @@ function api(s, b, key, res) {
     case "request": {
       check(
         canRequest &&
-          dest(b.station) &&
+          typeof b.station === "string" &&
+          b.station.trim() &&
           Array.isArray(b.lines) &&
           b.lines.length,
       );
@@ -456,6 +531,7 @@ function api(s, b, key, res) {
           r.owner === u.id &&
             ["Draft", "Returned", "Ready for Dispatch"].includes(r.status),
         );
+      validateSource(b.from, lines, id);
       const uploads = b.documents || [];
       check(
         Array.isArray(uploads) && uploads.length <= 10,
@@ -477,6 +553,7 @@ function api(s, b, key, res) {
       const row = {
         ...stamp,
         attachments,
+        from: b.from,
         ...fields("purpose", "station"),
         owner: u.id,
         designation: u.designation || u.role,
@@ -503,6 +580,11 @@ function api(s, b, key, res) {
         "Enter a decision reason",
       );
       if (u.role === "Procurement" && b.decision === "Approve") {
+        check(
+          dest(r.station),
+          "Register the destination station before approval",
+        );
+        if (r.from) validateSource(r.from, r.lines);
         for (const l of r.lines) {
           const item = s.models.find((y) => y.model === l.model);
           check(
@@ -559,6 +641,7 @@ function api(s, b, key, res) {
         ...stamp,
         id: s.deliveries.length + 1,
         req: r.id,
+        from: r.from,
         owner: r.owner,
         station: r.station,
         address: dest(r.station).address,
@@ -589,7 +672,9 @@ function api(s, b, key, res) {
           (d.serials?.length ? d.serials.includes(z) : !locked.has(z)) &&
             !used.has(z) &&
             (!batch ||
-              (batch.model === d.model && batch.condition !== "Faulty")),
+              (batch.model === d.model &&
+                (!d.from || batch.location === d.from) &&
+                batch.condition !== "Faulty")),
           "Allocated, faulty or incorrect serial: " + z,
         );
         used.add(z);
@@ -602,6 +687,22 @@ function api(s, b, key, res) {
           stock.find((y) => y.model === d.model).balance - qty,
         "Check known stock serials",
       );
+      if (d.from) {
+        const rows = s.stock.filter(
+          (y) =>
+            y.location === d.from &&
+            y.model === d.model &&
+            y.condition !== "Faulty",
+        );
+        const previous = s.deliveries
+          .filter((y) => y.from === d.from && y.model === d.model)
+          .reduce((n, y) => n + y.received, 0);
+        check(
+          rows.flatMap((y) => y.serials).filter((z) => !used.has(z)).length <=
+            rows.reduce((n, y) => n + y.qty, 0) - previous - qty,
+          "Check serials at " + d.from,
+        );
+      }
       d.received += qty;
       const q = req(d.req);
       s.challans.push({
@@ -747,7 +848,7 @@ createServer(async (req, res) => {
       req.headers.cookie?.match(/(?:^|; )sid=([a-f0-9]+)/)?.[1],
       res,
     );
-    if (!["view", "file"].includes(b.action)) save(state);
+    if (!["view", "file", "availability"].includes(b.action)) save(state);
     db.exec("commit");
     if (out.data) {
       res.setHeader("Content-Type", out.type);

@@ -61,10 +61,12 @@ const btn = (label, a, id = "", cls = "") =>
   "</button>";
 const box = (h, v) => '<div class="box"><h3>' + esc(h) + "</h3>" + v + "</div>";
 function field(k, t = "text", v = "", optional = false, label = title(k)) {
-  const placeholder = optional && ["serials", "requestedSerials"].includes(k)
-    ? ' placeholder="Paste up to 100 serial numbers for the same model, brand and type. Separate with commas or new lines."'
-    : "";
-  const attr = ' name="' + k + '" ' + (optional ? "" : "required") + placeholder;
+  const placeholder =
+    optional && ["serials", "requestedSerials"].includes(k)
+      ? ' placeholder="Paste up to 100 serial numbers for the same model, brand and type. Separate with commas or new lines."'
+      : "";
+  const attr =
+    ' name="' + k + '" ' + (optional ? "" : "required") + placeholder;
   return (
     "<label>" +
     esc(label) +
@@ -783,13 +785,62 @@ function render() {
 }
 const models = () => data.models.map((x) => x.model),
   stations = () => data.stations.map((x) => x.name);
+let sources = [];
+function updateLines() {
+  const form = modal.querySelector('form[data-action="request"]');
+  if (!form) return;
+  const source = sources.find(
+    (x) => x.location === form.elements.namedItem("from").value,
+  );
+  for (const row of form.querySelectorAll(".line")) {
+    const model = row.querySelector("select").value,
+      item = source?.items.find((x) => x.model === model);
+    const serial = row.querySelector("textarea"),
+      qty = row.querySelector("input"),
+      out = row.querySelector("output");
+    const ids = serial.value
+      .toUpperCase()
+      .split(/[\s,]+/)
+      .filter(Boolean);
+    if (ids.length) qty.value = ids.length;
+    else if (qty.readOnly) qty.value = "";
+    qty.readOnly = !!ids.length;
+    const invalid = ids.filter((z) => !item?.serials.includes(z));
+    const available = Math.max(0, item?.available || 0);
+    const error = !model
+      ? ""
+      : invalid.length
+        ? "Not available: " + invalid.join(", ")
+        : new Set(ids).size !== ids.length
+          ? "Duplicate serial number"
+          : ids.length > 100
+            ? "Maximum 100 serial numbers"
+            : !available || Number(qty.value) > available
+              ? "Not available"
+              : "";
+    serial.setCustomValidity(error);
+    out.textContent = model
+      ? "Available stock: " + available + (error ? " · " + error : "")
+      : "Select an equipment model";
+    out.classList.toggle("invalid", !!error);
+  }
+}
 const line = (l = {}) =>
   '<div class="row line">' +
   f(
     "model",
-    data.models.map((m) => [m.model, [m.model, m.brand, m.type].join(" · ")]),
+    [
+      ["", "Select equipment model"],
+      ...data.models.map((m) => [
+        m.model,
+        [m.model, m.brand, m.type].join(" · "),
+      ]),
+    ],
     l.model,
+    false,
+    "Equipment model",
   ) +
+  '<output aria-live="polite"></output>' +
   f(
     "requestedSerials",
     "area",
@@ -946,8 +997,16 @@ function openForm(a, id) {
               false,
               "Requester phone for challan",
             )) +
-        f("station", stations(), r.station, false, "University / station") +
-        f("purpose", "area", r.purpose) +
+        f(
+          "from",
+          sources.length
+            ? sources.map((x) => x.location)
+            : [["", "No stock locations yet"]],
+          r.from,
+          false,
+          "From",
+        ) +
+        suggest("station", "To", stations(), r.station) +
         "<h3>Equipment</h3><small>Choose a model with its brand and type. If specifying serials, enter one per unit.</small>" +
         (!models().length
           ? "<p>Add a model under Administration → Catalogue before submitting.</p>"
@@ -956,13 +1015,14 @@ function openForm(a, id) {
         (r.lines || [{}]).map(line).join("") +
         "</div>" +
         btn("Add equipment line", "line") +
+        f("purpose", "area", r.purpose) +
         f("note", "area", r.note, true) +
         documentsFor(r) +
         '<label>University emails, request letters and supporting files<input type="file" name="docs" multiple accept=".pdf,.jpg,.jpeg,.png"></label><small>PDF, JPG or PNG · up to 10 files, 5 MB total per save. Existing attachments are retained.</small>';
       break;
     case "review":
       h =
-        esc(r.station + " · " + r.purpose) +
+        esc((r.from || "Store") + " → " + r.station + " · " + r.purpose) +
         table(r.lines, ["model", "brand", "type", "serials", "qty"]) +
         "<p>" +
         esc(r.actor + " · " + (r.note || "")) +
@@ -973,7 +1033,7 @@ function openForm(a, id) {
       break;
     case "dispatch":
       h =
-        esc(r.station) +
+        esc((r.from || "Store") + " → " + r.station) +
         table(r.lines, ["model", "brand", "type", "serials", "qty", "sent"]) +
         f(
           "model",
@@ -1067,7 +1127,7 @@ function openForm(a, id) {
                     .join(" · "),
                 ) +
                 "</p><strong>" +
-                esc(v.station) +
+                esc((v.from || "Store") + " → " + v.station) +
                 "</strong><p>" +
                 esc(v.purpose) +
                 "</p>" +
@@ -1126,6 +1186,7 @@ function openForm(a, id) {
     footer.append(submit);
   } else modal.append(footer);
   modal.showModal();
+  if (a === "request") updateLines();
 }
 function documentPrint(a, id) {
   const gate = a === "gate",
@@ -1440,6 +1501,7 @@ function searchRows(value) {
     : "";
 }
 document.oninput = (e) => {
+  if (e.target.closest("#lines") || e.target.name === "from") updateLines();
   if (e.target.name === "query") return searchRows(e.target.value);
   if ($("#serialCount") && ["serials", "qty"].includes(e.target.name)) {
     const { serials, qty } = e.target.form.elements;
@@ -1503,9 +1565,11 @@ document.onclick = async (e) => {
       case "close":
         return modal.close();
       case "line":
-        return $("#lines").insertAdjacentHTML("beforeend", line());
+        $("#lines").insertAdjacentHTML("beforeend", line());
+        return updateLines();
       case "remove":
-        return e.target.closest(".line").remove();
+        e.target.closest(".line").remove();
+        return updateLines();
       case "file": {
         const link = document.createElement("a");
         link.href = URL.createObjectURL(await api({ action: a, id }));
@@ -1521,6 +1585,8 @@ document.onclick = async (e) => {
       case "excel":
         return exportReport(a);
       default:
+        if (a === "request")
+          sources = (await api({ action: "availability", id: +id })).sources;
         openForm(a, +id);
     }
   } catch (err) {

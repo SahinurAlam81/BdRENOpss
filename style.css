@@ -460,3 +460,15 @@ textarea[placeholder][name="serials"],
 textarea[name="requestedSerials"] {
   min-height: 8em;
 }
+#lines .line output {
+  flex-basis: 100%;
+  color: #076352;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+#lines .line output.invalid {
+  color: #ab3122;
+}
+#lines input:read-only {
+  background: #e4f3ef;
+}
