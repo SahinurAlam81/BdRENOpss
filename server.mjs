@@ -132,6 +132,7 @@ function api(s, b, key, res) {
       card: b.card,
       photo: file(true),
       requested: Number(b.supervisor),
+      requestedStation: fields("requestedStation").requestedStation,
       schedule: [],
       hash: password(b.password),
     });
@@ -144,7 +145,8 @@ function api(s, b, key, res) {
     if (x) x.reset = true;
     return {};
   }
-  if (a === "view" && !u?.active) return { supervisors };
+  if (a === "view" && !u?.active)
+    return { supervisors, stationNames: s.stations.map((x) => x.name) };
   check(u?.active);
   if (a === "logout") {
     delete s.sessions[key];
@@ -218,7 +220,10 @@ function api(s, b, key, res) {
     .split(/[\s,]+/)
     .filter(Boolean);
   check(new Set(serials).size === serials.length, "Repeated serial");
-  const model = b.model,
+  const typedModel = String(b.model || "").trim();
+  const model =
+      s.models.find((x) => x.model.toLowerCase() === typedModel.toLowerCase())
+        ?.model || typedModel,
     known = (m) => s.models.some((x) => x.model === m);
   const r = req(id),
     d = s.deliveries[id - 1],
@@ -238,6 +243,16 @@ function api(s, b, key, res) {
       }
       break;
     case "user": {
+      check(admin);
+      const station = fields("station").station;
+      b.station =
+        s.stations.find((y) => y.name.toLowerCase() === station.toLowerCase())
+          ?.name || station;
+      if (!dest(b.station))
+        s.stations.push({
+          name: b.station,
+          address: fields("address").address,
+        });
       check(
         admin &&
           x &&
@@ -291,6 +306,9 @@ function api(s, b, key, res) {
     case "stock":
     case "adjust": {
       const adjust = a === "adjust";
+      if (store && !adjust && !known(model)) {
+        s.models.push(fields("type", "brand", "model"));
+      }
       check(
         store &&
           known(model) &&

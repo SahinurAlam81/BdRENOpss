@@ -133,6 +133,23 @@ async function api(b) {
   return b.action === "file" ? r.blob() : r.json();
 }
 const people = () => data.supervisors.map((x) => [x.id, x.name]);
+function suggest(name, label, options, value = "") {
+  return (
+    "<label>" +
+    label +
+    '<input required name="' +
+    name +
+    '" list="' +
+    name +
+    '-choices" value="' +
+    esc(value) +
+    '" placeholder="Type a name or select from the list"><datalist id="' +
+    name +
+    '-choices">' +
+    options.map((v) => '<option value="' + esc(v) + '"></option>').join("") +
+    "</datalist></label>"
+  );
+}
 function login() {
   const register = auth === "register",
     forgot = auth === "forgot";
@@ -207,6 +224,11 @@ function login() {
           row(f("designation"), f("phone")) +
           upload(true) +
           f("card", "text", "", true) +
+          suggest(
+            "requestedStation",
+            "Station / workstation",
+            data.stationNames || [],
+          ) +
           f("supervisor", people(), "", true)
         : "") +
         f("username") +
@@ -564,6 +586,9 @@ function render() {
           table(
             data.users.map((x) => ({
               ...x,
+              station:
+                x.station ||
+                (x.requestedStation ? "Requested: " + x.requestedStation : ""),
               status: x.reset
                 ? "Reset requested"
                 : x.active
@@ -676,7 +701,16 @@ function openForm(a, id) {
           f("status", ["Active", "Inactive"], x.active ? "Active" : "Inactive"),
           f("role", roles, x.role),
         ) +
-        f("station", stations(), x.station) +
+        (x.requestedStation
+          ? "<p>Requested station: " + esc(x.requestedStation) + "</p>"
+          : "") +
+        suggest(
+          "station",
+          "Station / workstation",
+          stations(),
+          x.station || x.requestedStation,
+        ) +
+        f("address", "text", "", true, "Address (required for a new station)") +
         f(
           "supervisor",
           people().filter(([n]) => n !== id),
@@ -718,7 +752,12 @@ function openForm(a, id) {
     case "stock":
     case "adjust":
       h =
-        f("model", models()) +
+        (a === "stock"
+          ? suggest("model", "Equipment model", models()) +
+            '<div id="modelDetails"><small>For a new model, enter its type and brand to add it to the catalogue.</small>' +
+            row(f("type", "text", "", false, "Equipment type"), f("brand")) +
+            "</div>"
+          : f("model", models())) +
         row(qty, f("condition", ["New", "Used-good", "Faulty"])) +
         f("location") +
         f("date", "date", date()) +
@@ -1119,6 +1158,18 @@ function exportReport(a) {
   link.download = report + ".xml";
   link.click();
 }
+document.oninput = (e) => {
+  const details = $("#modelDetails");
+  if (details && e.target.name === "model") {
+    const exists = models().some(
+      (m) => m.toLowerCase() === e.target.value.trim().toLowerCase(),
+    );
+    details.hidden = exists;
+    details
+      .querySelectorAll("input")
+      .forEach((input) => (input.disabled = exists));
+  }
+};
 document.onchange = (e) => {
   if (e.target.name === "report") {
     report = e.target.value;

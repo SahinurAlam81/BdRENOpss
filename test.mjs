@@ -28,10 +28,10 @@ async function send(n, action, b = {}) {
 try {
   await new Promise((ok) => setTimeout(ok, 450));
   await send(1, "login", { username: "admin", password });
-  await send(1, "station", { name: "Campus", address: "Test" });
+
   const date = "2026-01-01",
     model = "AP";
-  await send(1, "model", { model, type: "Network", brand: "Test" });
+
   for (const [i, role] of [
     "Network Engineer",
     "Manager",
@@ -51,8 +51,13 @@ try {
       email: username + "@example.org",
       phone: "01",
       designation: role,
+      requestedStation: "Campus",
     });
+    const pending = (await send(1, "view")).users.find((x) => x.id === id);
+    assert.equal(pending.requestedStation, "Campus");
+    assert.equal(pending.station, undefined);
     await send(1, "user", {
+      address: "Test",
       id,
       role,
       station: id === 7 ? "Campus" : "BdREN",
@@ -64,13 +69,34 @@ try {
     });
     await send(id, "login", { username, password });
   }
+  await assert.rejects(
+    send(2, "stock", {
+      model,
+      type: "Network",
+      brand: "Test",
+      qty: 1,
+      condition: "New",
+      date,
+      location: "A",
+    }),
+  );
   await send(6, "stock", {
+    type: "Network",
+    brand: "Test",
     model,
     date,
     location: "A",
     qty: 10,
     condition: "New",
   });
+  await send(1, "stock", {
+    model: " ap ",
+    date,
+    qty: 1,
+    location: "A",
+    condition: "Faulty",
+  });
+  assert.equal((await send(6, "view")).models.length, 1);
   await send(2, "request", {
     station: "Campus",
     purpose: "Upgrade",
@@ -82,7 +108,7 @@ try {
   await send(6, "dispatch", { id: 1, model, qty: 3 });
   const verify = async (balance, reserved) =>
     assert.deepEqual((await send(6, "view")).stock, [
-      { model, balance, reserved, available: 7, faulty: 0 },
+      { model, balance, reserved, available: 7, faulty: 1 },
     ]);
   await verify(10, 3);
   const receipt = { id: 1, qty: 2, serials: "A B", nonce: randomUUID() };
