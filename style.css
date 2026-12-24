@@ -121,12 +121,16 @@ aside {
   gap: 12px;
   align-items: center;
 }
-.brand b {
-  background: #34d7ba;
-  color: #082443;
-  border-radius: 12px;
-  padding: 1px 9px;
-  font-size: 29px;
+.brand img {
+  width: 76px;
+  height: auto;
+  background: white;
+  border-radius: 8px;
+  padding: 3px;
+}
+article .brand {
+  justify-content: center;
+  margin-bottom: 10px;
 }
 .auth {
   width: min(410px, 85%);
@@ -390,7 +394,7 @@ article {
   margin-top: 4px;
 }
 .lookup,
-.stockActions {
+.dialogActions {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -399,7 +403,7 @@ article {
 .lookup input {
   min-width: 0;
 }
-.stockActions {
+.dialogActions {
   position: sticky;
   bottom: -22px;
   background: white;

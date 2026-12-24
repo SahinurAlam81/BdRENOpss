@@ -98,6 +98,16 @@ try {
     condition: "Faulty",
   });
   assert.equal((await send(6, "view")).models.length, 1);
+  await assert.rejects(
+    send(1, "adjust", {
+      model,
+      qty: 1,
+      condition: "New",
+      location: "A",
+      date,
+      note: "Removed action",
+    }),
+  );
   const edit = {
     id: 1,
     model,

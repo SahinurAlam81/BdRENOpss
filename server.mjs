@@ -391,14 +391,12 @@ function api(s, b, key, res) {
       }
       break;
     }
-    case "stock":
-    case "adjust": {
-      const adjust = a === "adjust";
+    case "stock": {
       check(
         serials.length <= 100,
         "Maximum 100 serial numbers per stock entry",
       );
-      if (store && !adjust && !known(model)) {
+      if (store && !known(model)) {
         s.models.push(fields("type", "brand", "model"));
       }
       check(
@@ -409,41 +407,16 @@ function api(s, b, key, res) {
           serials.length <= qty,
       );
       check(
-        !adjust || (admin && note.trim() && !serials.length),
-        "Adjustment requires a reason",
-      );
-      check(
         !serials.some((z) =>
           [...s.stock, ...s.challans].some((y) => y.serials.includes(z)),
         ),
         "Serial already recorded",
       );
-      const pos = stock.find((y) => y.model === model);
-      if (adjust && b.condition !== "Faulty") {
-        const assigned = new Set(s.challans.flatMap((y) => y.serials));
-        const held = s.stock
-          .filter((y) => y.model === model && y.condition !== "Faulty")
-          .flatMap((y) => y.serials)
-          .filter((z) => !assigned.has(z));
-        check(
-          qty <= pos.balance - held.length,
-          "Adjustment would remove known devices",
-        );
-      }
-      if (adjust)
-        check(
-          qty <= (b.condition === "Faulty" ? pos.faulty : pos.available) &&
-            qty <=
-              s.stock
-                .filter((y) => y.model === model && y.condition === b.condition)
-                .reduce((v, y) => v + y.qty - y.serials.length, 0),
-          "Only unnumbered available stock can be removed",
-        );
       s.stock.push({
         ...stamp,
         ...fields("location", "date", "condition"),
         model,
-        qty: adjust ? -qty : qty,
+        qty,
         serials,
         note,
       });
@@ -710,14 +683,16 @@ createServer(async (req, res) => {
       "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; object-src 'none'",
     );
     const path = req.url;
-    if (["/", "/app.js", "/style.css"].includes(path)) {
+    if (["/", "/app.js", "/style.css", "/bdren.png"].includes(path)) {
       res.setHeader(
         "Content-Type",
         path === "/"
           ? "text/html; charset=utf-8"
           : path.endsWith("js")
             ? "text/javascript"
-            : "text/css",
+            : path.endsWith(".png")
+              ? "image/png"
+              : "text/css",
       );
       return res.end(readFileSync(path === "/" ? "index.html" : path.slice(1)));
     }

@@ -123,7 +123,7 @@ const form = (a, html, label) =>
   "<button>" +
   esc(label) +
   "</button></form>";
-const brand = '<div class="brand"><b>⌘</b> BdREN</div>';
+const brand = '<div class="brand"><img src="/bdren.png" alt=""> BdREN</div>';
 async function api(b) {
   const r = await fetch("/api", {
     method: "POST",
@@ -464,10 +464,9 @@ function render() {
     case "Store Inventory":
       html =
         add("Stock entry", "stock") +
-        (admin ? btn("Reduce stock", "adjust") : "") +
         box(
           "Receipt-based usable balance",
-          "<p>Final approval reduces Available. Device Receive reduces Balance. Use Edit for mistakes and Reduce stock for a separate removal of unnumbered units.</p>" +
+          "<p>Final approval reduces Available. Device Receive reduces Balance. Admins can correct mistakes with Edit.</p>" +
             table(data.stock, [
               "model",
               "balance",
@@ -893,36 +892,31 @@ function openForm(a, id) {
       break;
     }
     case "stock":
-    case "adjust":
       h =
-        (a === "stock"
-          ? suggest("model", "Equipment model", models()) +
-            '<div id="modelDetails"><small>For a new model, enter its type and brand to add it to the catalogue.</small>' +
-            row(
-              '<label>Equipment type<input name="type" required placeholder="Core Router, Distribution Switch, AS, AP…" list="deviceTypes"><datalist id="deviceTypes">' +
-                [
-                  ...new Set([
-                    "Core Router",
-                    "Distribution Switch",
-                    "AS",
-                    "AP",
-                    ...data.models.map((m) => m.type),
-                  ]),
-                ]
-                  .map((t) => '<option value="' + esc(t) + '"></option>')
-                  .join("") +
-                "</datalist></label>",
-              f("brand"),
-            ) +
-            "</div>"
-          : f("model", models())) +
+        suggest("model", "Equipment model", models()) +
+        '<div id="modelDetails"><small>For a new model, enter its type and brand to add it to the catalogue.</small>' +
+        row(
+          '<label>Equipment type<input name="type" required placeholder="Core Router, Distribution Switch, AS, AP…" list="deviceTypes"><datalist id="deviceTypes">' +
+            [
+              ...new Set([
+                "Core Router",
+                "Distribution Switch",
+                "AS",
+                "AP",
+                ...data.models.map((m) => m.type),
+              ]),
+            ]
+              .map((t) => '<option value="' + esc(t) + '"></option>')
+              .join("") +
+            "</datalist></label>",
+          f("brand"),
+        ) +
+        "</div>" +
         row(qty, f("condition", ["New", "Used-good", "Faulty"])) +
         f("location") +
         f("date", "date", date()) +
-        (a === "stock"
-          ? f("serials", "area", "", true, "Serial Number (optional)") +
-            '<small>Paste up to 100 serial numbers for the same model, brand and type. Separate with commas or new lines.</small><output id="serialCount" aria-live="polite"></output>'
-          : "<p>Reduce unnumbered units only. Explain the correction below.</p>") +
+        f("serials", "area", "", true, "Serial Number (optional)") +
+        '<small>Paste up to 100 serial numbers for the same model, brand and type. Separate with commas or new lines.</small><output id="serialCount" aria-live="polite"></output>' +
         note;
       break;
     case "request":
@@ -1013,9 +1007,7 @@ function openForm(a, id) {
       break;
   }
   record = id;
-  const inventory = ["stock", "adjust", "correct"].includes(a);
   modal.innerHTML =
-    (inventory ? "" : btn("Close", "close")) +
     "<h2>" +
     esc(
       {
@@ -1040,15 +1032,15 @@ function openForm(a, id) {
           .map((y) => linkFile(y.file, "Previous attachment"))
           .join("")
       : form(a, h, label));
-  if (inventory) {
-    const submit = modal.querySelector("form > button:not([type])");
+  const footer = document.createElement("footer");
+  footer.className = "dialogActions";
+  footer.innerHTML = btn("Close", "close");
+  const submit = modal.querySelector("form > button:not([type])");
+  if (submit) {
     submit.className = "primary";
-    const footer = document.createElement("footer");
-    footer.className = "stockActions";
-    footer.innerHTML = btn("Close", "close");
     submit.replaceWith(footer);
     footer.append(submit);
-  }
+  } else modal.append(footer);
   modal.showModal();
 }
 function documentPrint(a, id) {
@@ -1060,7 +1052,9 @@ function documentPrint(a, id) {
   )
     .map(
       (copy) =>
-        "<div><h2>BdREN</h2><h2>Bangladesh Research and Education Network</h2><h2>" +
+        "<div>" +
+        brand +
+        "<h2>Bangladesh Research and Education Network</h2><h2>" +
         (gate ? "Gate Pass" : "Product Delivery Challan") +
         "</h2><header>" +
         copy +
@@ -1466,13 +1460,11 @@ document.onsubmit = async (e) => {
     if (action === "correct")
       b.version = data.entries[record - 1].history?.length || 0;
     if (action === "request")
-      b.lines = fd
-        .getAll("model")
-        .map((model, i) => ({
-          model,
-          qty: fd.getAll("qty")[i],
-          serials: fd.getAll("requestedSerials")[i],
-        }));
+      b.lines = fd.getAll("model").map((model, i) => ({
+        model,
+        qty: fd.getAll("qty")[i],
+        serials: fd.getAll("requestedSerials")[i],
+      }));
     if (b.file?.size) {
       if (b.file.size > 5242880) throw Error("File exceeds 5 MB");
       b.file = await new Promise((ok, no) => {
