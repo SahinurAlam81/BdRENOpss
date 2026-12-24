@@ -75,9 +75,9 @@ function api(s, b, key, res) {
       }),
     );
   }
-  function file(photo = false) {
-    if (!b.file) return "";
-    const data = Buffer.from(b.file, "base64"),
+  function file(photo = false, payload = b.file) {
+    if (!payload) return "";
+    const data = Buffer.from(payload, "base64"),
       h = data.subarray(0, 8).toString("hex");
     const type =
       h === "89504e470d0a1a0a"
@@ -163,7 +163,7 @@ function api(s, b, key, res) {
     has = (...r) => admin || r.includes(u.role),
     store = has("Store Officer"),
     nm = u.role === "NMSS",
-    eng = u.role === "Network Engineer",
+    canRequest = has("Network Engineer"),
     all = has("Manager", "GM", "Procurement", "Store Officer");
   const req = (n) => s.requests[n - 1],
     dest = (n) => s.stations.find((x) => x.name === n);
@@ -423,7 +423,12 @@ function api(s, b, key, res) {
       break;
     }
     case "request": {
-      check(eng && dest(b.station) && Array.isArray(b.lines) && b.lines.length);
+      check(
+        canRequest &&
+          dest(b.station) &&
+          Array.isArray(b.lines) &&
+          b.lines.length,
+      );
       const lines = b.lines.map(({ model, qty, serials = "" }) => {
         check(known(model) && valid(+qty), "Check model and quantity");
         const ids = String(serials)
@@ -451,12 +456,31 @@ function api(s, b, key, res) {
           r.owner === u.id &&
             ["Draft", "Returned", "Ready for Dispatch"].includes(r.status),
         );
+      const uploads = b.documents || [];
+      check(
+        Array.isArray(uploads) && uploads.length <= 10,
+        "Choose up to 10 supporting documents",
+      );
+      const attachments = [...(r?.attachments || [])];
+      for (const doc of uploads) {
+        check(
+          typeof doc?.name === "string" &&
+            typeof doc.content === "string" &&
+            doc.content,
+          "Invalid attachment",
+        );
+        attachments.push({
+          name: doc.name.slice(0, 180),
+          file: file(false, doc.content),
+        });
+      }
       const row = {
         ...stamp,
+        attachments,
         ...fields("purpose", "station"),
         owner: u.id,
-        designation: u.designation,
-        phone: u.phone,
+        designation: u.designation || u.role,
+        phone: u.phone || fields("phone").phone,
         lines,
         note,
         file: file() || r?.file || "",

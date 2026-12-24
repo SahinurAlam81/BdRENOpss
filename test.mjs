@@ -230,6 +230,43 @@ try {
     note: "Wrong model and count",
   });
   assert.equal((await send(1, "view")).stock[0].balance, 106);
+  const request = {
+    station: "Campus",
+    purpose: "New lab",
+    phone: "0100",
+    lines: [
+      { model, qty: 2 },
+      { model: "Bulk", qty: 1 },
+    ],
+  };
+  await assert.rejects(send(6, "request", request));
+  await send(1, "request", {
+    ...request,
+    mode: "Draft",
+    documents: ["Letter", "Email"].map((name) => ({
+      name,
+      content: Buffer.from("%PDF-1.4 test").toString("base64"),
+    })),
+  });
+  const draft = (await send(1, "view")).requests.at(-1);
+  assert.equal(draft.status, "Draft");
+  assert.equal(draft.owner, 1);
+  assert.equal(draft.designation, "Admin");
+  assert.equal(draft.phone, "0100");
+  await send(1, "request", { ...request, id: draft.id, mode: "Submit" });
+  const submitted = (await send(3, "view")).requests.at(-1);
+  assert.equal(submitted.status, "Manager");
+  assert.equal(submitted.attachments.length, 2);
+  assert.equal(submitted.lines.length, 2);
+  await assert.rejects(
+    send(1, "review", { id: draft.id, decision: "Approve" }),
+  );
+  await send(3, "review", { id: draft.id, decision: "Return", note: "Revise" });
+  await send(1, "request", { ...request, id: draft.id, note: "Updated" });
+  assert.equal(
+    (await send(3, "view")).requests.at(-1).history.at(-1).status,
+    "Returned",
+  );
   console.log("Workflow and directory checks passed");
 } finally {
   child.kill();

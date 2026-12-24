@@ -427,3 +427,29 @@ article {
 #stockResults td {
   max-width: 320px;
 }
+.dialogActions {
+  flex-wrap: wrap;
+}
+.dialogActions button {
+  margin: 0;
+}
+.dialogActions button[type="submit"] {
+  margin-left: auto;
+}
+#lines .line {
+  background: #f5f8fc;
+  padding: 12px;
+  border-radius: 10px;
+  margin: 12px 0;
+}
+#lines .line label:first-child {
+  flex-basis: 100%;
+}
+#lines .line label {
+  margin: 0;
+  min-width: 0;
+}
+#lines .line button {
+  flex: 0;
+  min-width: auto;
+}

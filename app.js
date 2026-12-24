@@ -321,12 +321,15 @@ const workActs = (x) =>
   btn("History", "workInfo", x.id) +
   linkFile(x.file) +
   (u.id === x.owner ? btn("Edit", "work", x.id) : "");
+const documentsFor = (x) =>
+  linkFile(x.file) +
+  (x.attachments || []).map((doc) => linkFile(doc.file, doc.name)).join("");
 const reqActs = (x) =>
   btn("Details", "info", x.id) +
-  linkFile(x.file) +
+  documentsFor(x) +
   (x.owner === u.id &&
   ["Draft", "Returned", "Ready for Dispatch"].includes(x.status)
-    ? btn("Revise", "request", x.id)
+    ? btn(x.status === "Draft" ? "Edit draft" : "Revise", "request", x.id)
     : "") +
   (x.status === "Pending " + u.role ? btn("Review", "review", x.id) : "") +
   (["Store Officer", "Admin"].includes(u.role) &&
@@ -361,7 +364,7 @@ function render() {
   const admin = u.role === "Admin",
     store = admin || u.role === "Store Officer",
     review = roles.slice(1, 4).includes(u.role),
-    engineer = u.role === roles[0];
+    canRequest = admin || u.role === roles[0];
   const nav = [
     "Dashboard",
     store && "Store Inventory",
@@ -537,7 +540,9 @@ function render() {
     case "Requisitions":
     case "Approvals":
       html =
-        (engineer ? add("Requisition", "request") : "") +
+        (page === "Requisitions" && canRequest
+          ? add("Create Requisition", "request")
+          : "") +
         box(
           page,
           table(
@@ -716,7 +721,7 @@ function render() {
     case "Workflow Overview":
       html = [
         "Admin · Activate staff and assign a station, supervisor and schedule.",
-        "Network Engineer · Submit equipment lines and supporting documents.",
+        "Admin or Network Engineer · Submit equipment lines and supporting documents.",
         "Manager → GM → Procurement · Final approval reserves matching stock.",
         "Store Officer · Dispatch reserved units and print a Gate Pass.",
         "NMSS · Check serials at the destination. Device Receive deducts the confirmed quantity.",
@@ -920,22 +925,46 @@ function openForm(a, id) {
         note;
       break;
     case "request":
+      label = "Submit requisition";
       h =
-        f("station", stations(), r.station) +
+        "<p>" +
+        esc(
+          [u.name, u.designation || u.role, u.phone, date()]
+            .filter(Boolean)
+            .join(" · "),
+        ) +
+        "</p>" +
+        (u.phone
+          ? ""
+          : f(
+              "phone",
+              "tel",
+              r.phone || "",
+              false,
+              "Requester phone for challan",
+            )) +
+        f("station", stations(), r.station, false, "University / station") +
         f("purpose", "area", r.purpose) +
+        "<h3>Equipment</h3><small>Choose a model with its brand and type. If specifying serials, enter one per unit.</small>" +
+        (!models().length
+          ? "<p>Add a model under Administration → Catalogue before submitting.</p>"
+          : "") +
         '<div id="lines">' +
         (r.lines || [{}]).map(line).join("") +
         "</div>" +
-        btn("Add line", "line") +
+        btn("Add equipment line", "line") +
         f("note", "area", r.note, true) +
-        upload() +
-        f("mode", ["Submit", "Draft"]);
+        documentsFor(r) +
+        '<label>University emails, request letters and supporting files<input type="file" name="docs" multiple accept=".pdf,.jpg,.jpeg,.png"></label><small>PDF, JPG or PNG · up to 10 files, 5 MB total per save. Existing attachments are retained.</small>';
       break;
     case "review":
       h =
         esc(r.station + " · " + r.purpose) +
         table(r.lines, ["model", "brand", "type", "serials", "qty"]) +
-        linkFile(r.file) +
+        "<p>" +
+        esc(r.actor + " · " + (r.note || "")) +
+        "</p>" +
+        documentsFor(r) +
         f("decision", ["Approve", "Return", "Reject"]) +
         note;
       break;
@@ -1011,6 +1040,7 @@ function openForm(a, id) {
     "<h2>" +
     esc(
       {
+        request: id ? "Revise RQ-" + id : "Create Requisition",
         info: "Requisition history",
         workInfo: "Task history",
         sign: "Signed challan",
@@ -1018,20 +1048,64 @@ function openForm(a, id) {
       }[a] || title(a),
     ) +
     "</h2>" +
-    (details
-      ? "<pre>" +
-        esc(
-          JSON.stringify(
-            details,
-            (k, v) => (k === "at" ? time(v) : k === "file" ? undefined : v),
-            2,
-          ),
-        ) +
-        "</pre>" +
-        (details.history || [])
-          .map((y) => linkFile(y.file, "Previous attachment"))
+    (a === "info"
+      ? [r, ...[...r.history].reverse()]
+          .map((v, i) =>
+            box(
+              "RQ-" +
+                r.id +
+                " · " +
+                (i ? "Previous version · " : "") +
+                reqStatus(v),
+              "<p>" +
+                esc(
+                  [time(v.at), v.actor, v.designation, v.phone]
+                    .filter(Boolean)
+                    .join(" · "),
+                ) +
+                "</p><strong>" +
+                esc(v.station) +
+                "</strong><p>" +
+                esc(v.purpose) +
+                "</p>" +
+                table(v.lines, [
+                  "model",
+                  "brand",
+                  "type",
+                  "qty",
+                  "serials",
+                  "sent",
+                ]) +
+                "<p>" +
+                esc(v.note) +
+                "</p>" +
+                documentsFor(v) +
+                (v.decisions.length
+                  ? table(v.decisions, [
+                      "at",
+                      "actor",
+                      "role",
+                      "decision",
+                      "note",
+                    ])
+                  : ""),
+            ),
+          )
           .join("")
-      : form(a, h, label));
+      : details
+        ? "<pre>" +
+          esc(
+            JSON.stringify(
+              details,
+              (k, v) => (k === "at" ? time(v) : k === "file" ? undefined : v),
+              2,
+            ),
+          ) +
+          "</pre>" +
+          (details.history || [])
+            .map((y) => linkFile(y.file, "Previous attachment"))
+            .join("")
+        : form(a, h, label));
   const footer = document.createElement("footer");
   footer.className = "dialogActions";
   footer.innerHTML = btn("Close", "close");
@@ -1039,6 +1113,13 @@ function openForm(a, id) {
   if (submit) {
     submit.className = "primary";
     submit.replaceWith(footer);
+    if (a === "request") {
+      const draft = document.createElement("button");
+      draft.type = "submit";
+      draft.value = "Draft";
+      draft.textContent = "Save draft";
+      footer.append(draft);
+    }
     footer.append(submit);
   } else modal.append(footer);
   modal.showModal();
@@ -1455,16 +1536,39 @@ document.onsubmit = async (e) => {
     return render();
   }
   const button = el.querySelector("button:not([type])");
+  if (button.disabled) return;
   button.disabled = true;
   try {
     if (action === "correct")
       b.version = data.entries[record - 1].history?.length || 0;
-    if (action === "request")
+    if (action === "request") {
+      b.mode = e.submitter?.value === "Draft" ? "Draft" : "Submit";
+      const uploads = fd.getAll("docs").filter((file) => file.size);
+      delete b.docs;
+      if (
+        uploads.length > 10 ||
+        uploads.reduce((sum, file) => sum + file.size, 0) > 5242880
+      )
+        throw Error("Choose up to 10 files totalling 5 MB or less");
+      b.documents = await Promise.all(
+        uploads.map(
+          (file) =>
+            new Promise((ok, no) => {
+              const reader = new FileReader();
+              reader.onload = () =>
+                ok({ name: file.name, content: reader.result.split(",")[1] });
+              reader.onerror = no;
+              reader.readAsDataURL(file);
+            }),
+        ),
+      );
       b.lines = fd.getAll("model").map((model, i) => ({
         model,
         qty: fd.getAll("qty")[i],
         serials: fd.getAll("requestedSerials")[i],
       }));
+      if (!b.lines.length) throw Error("Add an equipment line");
+    }
     if (b.file?.size) {
       if (b.file.size > 5242880) throw Error("File exceeds 5 MB");
       b.file = await new Promise((ok, no) => {
