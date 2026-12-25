@@ -114,6 +114,9 @@ function api(s, b, key, res) {
     );
     return {};
   };
+  if (a === "session") return { id: u?.active ? u.id : null };
+  // IDs are also used by historical approvals, receipts and work records.
+  s.lastUserId ??= s.users.reduce((max, person) => Math.max(max, person.id), 0);
   if (a === "login") {
     const x = s.users.find((x) => x.username === b.username);
     check(
@@ -139,7 +142,7 @@ function api(s, b, key, res) {
     check(b.password === b.confirm, "Passwords differ");
     s.users.push({
       ...f,
-      id: s.users.length + 1,
+      id: ++s.lastUserId,
       card: b.card,
       photo: file(true),
       requested: Number(b.supervisor),
@@ -530,6 +533,21 @@ function api(s, b, key, res) {
         u.hash = password(b.password);
       }
       break;
+    case "deleteUser": {
+      check(admin && x && x !== u);
+      check(
+        b.username === x.username,
+        "Account changed. Refresh and try again.",
+      );
+      for (const key in s.sessions)
+        if (s.sessions[key].id === id) delete s.sessions[key];
+      for (const person of s.users) {
+        if (person.supervisor === id) delete person.supervisor;
+        if (person.requested === id) delete person.requested;
+      }
+      s.users = s.users.filter((person) => person.id !== id);
+      break;
+    }
     case "user": {
       check(admin);
       const station = fields("station").station;
@@ -1273,7 +1291,11 @@ createServer(async (req, res) => {
       req.headers.cookie?.match(/(?:^|; )sid=([a-f0-9]+)/)?.[1],
       res,
     );
-    if (!["view", "file", "availability", "stockSerials"].includes(b.action))
+    if (
+      !["view", "file", "availability", "stockSerials", "session"].includes(
+        b.action,
+      )
+    )
       save(state);
     db.exec("commit");
     if (out.data) {

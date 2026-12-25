@@ -147,7 +147,8 @@ const form = (a, html, label) =>
   "<button>" +
   esc(label) +
   "</button></form>";
-const brand = '<div class="brand"><img src="/bdren.png" alt=""> BdREN CampusOps</div>';
+const brand =
+  '<div class="brand"><img src="/bdren.png" alt=""> BdREN CampusOps</div>';
 async function api(b) {
   const r = await fetch("/api", {
     method: "POST",
@@ -622,7 +623,9 @@ function dashboardProgress(r, d, c) {
         assignedTo:
           x.assignedTo ||
           (passes.some((y) => y.pending) || docs.some((y) => !y.signed)
-            ? (x.receiverName || docs.at(-1)?.actor || "Awaiting NMSS assignment") +
+            ? (x.receiverName ||
+                docs.at(-1)?.actor ||
+                "Awaiting NMSS assignment") +
               " · " +
               x.station
             : ["Draft", "Returned"].includes(x.status)
@@ -1200,7 +1203,10 @@ function render() {
             ],
             (x) =>
               linkFile(x.photo, "Photo") +
-              (x.id !== u.id ? btn("Manage", "user", x.id) : ""),
+              (x.id !== u.id
+                ? btn("Manage", "user", x.id) +
+                  btn("Delete", "deleteUser", x.id, "danger")
+                : ""),
           ),
         ) +
         box(
@@ -1470,6 +1476,16 @@ function openForm(a, id) {
       label = "Transfer selected";
       break;
     }
+    case "deleteUser":
+      h =
+        "<p><strong>" +
+        esc(x.name) +
+        "</strong> · " +
+        esc(x.username) +
+        "</p><p>This immediately signs the user out of all devices and removes the account. To return, they must register again and receive Admin approval. Past work and transaction records remain.</p>" +
+        f("note", "area", "", true, "Reason for deletion (optional)");
+      label = "Confirm delete";
+      break;
     case "deleteRequest":
     case "deleteStock": {
       const entry = data.entries.find((y) => y.id === id);
@@ -1725,6 +1741,7 @@ function openForm(a, id) {
         transfer: "Transfer selected serials",
         deleteStock: "Delete stock entry?",
         deleteRequest: "Delete requisition?",
+        deleteUser: "Delete account?",
         request: id ? "Revise RQ-" + id : "Create Requisition",
         info: "Requisition history",
         workInfo: "Task history",
@@ -1801,7 +1818,7 @@ function openForm(a, id) {
   footer.innerHTML = btn("Close", "close");
   const submit = modal.querySelector("form > button:not([type])");
   if (submit) {
-    submit.className = "primary";
+    submit.className = a === "deleteUser" ? "danger" : "primary";
     submit.replaceWith(footer);
     if (a === "request") {
       const draft = document.createElement("button");
@@ -2432,6 +2449,8 @@ document.onsubmit = async (e) => {
     }
     if (action === "assign")
       b.stage = data.requests.find((r) => r.id === record).status;
+    if (action === "deleteUser")
+      b.username = data.users.find((person) => person.id === record).username;
     if (action === "deleteRequest") {
       const original = data.requests.find((x) => x.id === record);
       b.status = original.status;
@@ -2560,10 +2579,17 @@ document.onsubmit = async (e) => {
 refresh().catch((e) => alert(e.message));
 
 setInterval(async () => {
-  if (!u || page !== "Dashboard" || modal.open || document.hidden) return;
+  if (!u || document.hidden) return;
   const previous = data;
   try {
-    const latest = await api({ action: "view" });
+    const dashboard = page === "Dashboard" && !modal.open;
+    const latest = await api({ action: dashboard ? "view" : "session" });
+    if (data !== previous) return;
+    if ((dashboard ? latest.me?.id : latest.id) !== u.id) {
+      location.reload();
+      return;
+    }
+    if (!dashboard) return;
     if (
       data !== previous ||
       page !== "Dashboard" ||

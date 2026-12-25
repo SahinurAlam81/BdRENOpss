@@ -726,7 +726,56 @@ try {
   );
   await send(1, "assignReceiver", { id: routed.id, receiverId: 8 });
   assert.equal((await send(11, "view")).requests.at(-1).receiverName, "user8");
-  console.log("Workflow and directory checks passed");
+  // Remove the highest ID, then re-register the same identity.
+  const deletion = { id: 11, username: "user11" };
+  await assert.rejects(send(2, "deleteUser", deletion));
+  await assert.rejects(send(1, "deleteUser", { id: 1, username: "admin" }));
+  await assert.rejects(
+    send(1, "deleteUser", { ...deletion, username: "other" }),
+  );
+  await send(12, "login", { username: "user11", password });
+  await send(1, "deleteUser", deletion);
+  for (const n of [11, 12]) {
+    assert.equal((await send(n, "session")).id, null);
+    assert.equal((await send(n, "view")).me, undefined);
+    await assert.rejects(send(n, "profile", { phone: "01" }));
+  }
+  const removed = await send(1, "view");
+  assert.ok(!removed.users.some((x) => x.id === 11));
+  assert.ok(!removed.approvers.some((x) => x.id === 11));
+  assert.ok(
+    !removed.team.flatMap((g) => g.members).some((x) => x.name === "user11"),
+  );
+  await assert.rejects(send(1, "user", { ...access, id: 11 }));
+  const loginAgain = { username: "user11", password };
+  await assert.rejects(send(11, "login", loginAgain));
+  await send(11, "register", {
+    ...loginAgain,
+    confirm: password,
+    name: "user11",
+    email: "user11@example.org",
+    phone: "01",
+    designation: "Procurement",
+    requestedStation: "BdREN",
+  });
+  await assert.rejects(send(11, "login", loginAgain));
+  const replacement = (await send(1, "view")).users.find(
+    (x) => x.username === "user11",
+  );
+  assert.ok(replacement.id > 11);
+  await send(1, "user", { ...access, id: replacement.id, role: "Procurement" });
+  await send(11, "login", loginAgain);
+  const fresh = await send(11, "view");
+  assert.equal(fresh.me.id, replacement.id);
+  assert.ok(!fresh.me.signature && !fresh.me.canStock && !fresh.me.canRequest);
+  assert.deepEqual(fresh.requests, []);
+  await send(1, "assign", {
+    id: routed.id,
+    stage: "Procurement",
+    approver: replacement.id,
+  });
+  assert.equal((await send(11, "view")).requests.at(-1).id, routed.id);
+  console.log("Workflow, directory and account deletion checks passed");
 } finally {
   child.kill();
 }

@@ -15,3 +15,7 @@ Use Node.js 24 from this directory. Run `node server.mjs` and visit http://127.0
 Use test data until production review. This single-process SQLite implementation serializes application state as JSON and stores attachments separately. Plan normalized tables, backups, HTTPS with SECURE=1, upload scanning beyond size and header checks, and a permissions review before rollout. The server binds to loopback. Static hosting alone cannot run it.
 
 Roles are fixed. Team visibility follows the assigned supervisor. Reports show individual distribution records and current stock, without historical stock reconstruction. Admins correct stock entries through Edit with a reason and revision history. Completed deliveries cannot be reversed here. Document formats are provisional pending the official Gate Pass and challan samples.
+
+## Account deletion
+
+Under Administration → Accounts, use Delete and confirm the selected username. Only an Admin can delete another account. All its sessions end immediately. Historical records stay linked to the original ID. Registering with the same username and email creates a new account requiring approval and new permissions. Reassign pending reviews and deliveries from Requisitions.
