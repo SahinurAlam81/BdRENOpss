@@ -300,7 +300,51 @@ try {
     status: "Completed",
   };
   await send(7, "work", task);
-  assert.match((await send(7, "work", task)).warning, /Overlapping/);
+  await assert.rejects(send(7, "work", { ...task, accept: true }), /overlaps/);
+  await assert.rejects(
+    send(7, "work", { ...task, start: date + "T08:30", end: date + "T09:01" }),
+    /overlaps/,
+  );
+  await assert.rejects(
+    send(7, "work", { ...task, end: task.start }),
+    /after start/,
+  );
+  await assert.rejects(send(7, "work", { ...task, end: "" }), /end/);
+  await assert.rejects(
+    send(7, "work", { ...task, end: "2026-02-30T10:00" }),
+    /valid Dhaka/,
+  );
+  await send(8, "work", task);
+  const ongoing = { ...task, status: "Ongoing", start: task.end };
+  delete ongoing.end;
+  await send(7, "work", ongoing);
+  const current = (await send(7, "view")).work.at(-1);
+  assert.equal(current.end, "");
+  await assert.rejects(
+    send(7, "work", { ...ongoing, start: date + "T11:00" }),
+    /overlaps/,
+  );
+  await assert.rejects(
+    send(7, "work", {
+      ...task,
+      start: date + "T11:00",
+      end: date + "T12:00",
+      accept: true,
+    }),
+    /overlaps/,
+  );
+  await assert.rejects(
+    send(7, "work", { ...ongoing, id: current.id, start: date + "T09:59" }),
+    /overlaps/,
+  );
+  await send(7, "work", {
+    ...ongoing,
+    id: current.id,
+    status: "Completed",
+    end: date + "T11:35",
+  });
+  await send(7, "work", { ...ongoing, start: date + "T11:35" });
+  assert.equal((await send(7, "view")).work.length, 3);
   const team = (await send(7, "view")).team;
   assert.equal(team.flatMap((g) => g.members).length, 11);
   assert.equal(team[0].title, "General Manager (GM)");

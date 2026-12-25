@@ -341,23 +341,101 @@ const challans = () =>
     receivedBy: x.actor,
     status: x.signed ? "Challan Received" : "Signed Challan Pending",
   }));
+const dhakaMinute = () =>
+  new Date()
+    .toLocaleString("sv-SE", {
+      timeZone: "Asia/Dhaka",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+    .replace(" ", "T");
+function durationText(minutes) {
+  return (
+    Math.floor(minutes / 60) +
+    " h " +
+    String(minutes % 60).padStart(2, "0") +
+    " min"
+  );
+}
+function workDuration(start, end) {
+  if (!end) return "—";
+  return durationText(
+    (Date.parse(end + "+06:00") - Date.parse(start + "+06:00")) / 60000,
+  );
+}
 const work = () =>
   data.work.map((x) => ({
     ...x,
-    hours: (
-      (Date.parse(x.end + "+06:00") - Date.parse(x.start + "+06:00")) /
-      36e5
-    ).toFixed(2),
+    duration: workDuration(x.start, x.end),
     start: x.start.replace("T", " "),
-    end: x.end.replace("T", " "),
+    end: x.end?.replace("T", " ") || "Continue",
   }));
+function setupWorkTimes(id) {
+  const form = modal.querySelector('form[data-action="work"]');
+  const { start, end, status } = form.elements;
+  const clock = $("#dhakaClock"),
+    out = $("#workDuration");
+  const tick = () => {
+    clock.textContent = "Dhaka, Bangladesh · " + time();
+  };
+  tick();
+  const timer = setInterval(tick, 1000);
+  modal.addEventListener("close", () => clearInterval(timer), { once: true });
+  function update() {
+    const open = status.value === "Ongoing";
+    end.disabled = open;
+    end.required = !open;
+    end.hidden = open;
+    $("#workContinue").hidden = !open;
+    const a = start.value,
+      b = open ? "" : end.value;
+    const conflict =
+      a &&
+      (open || b) &&
+      data.work.find(
+        (x) =>
+          x.owner === u.id &&
+          x.id !== id &&
+          (!b || x.start < b) &&
+          (!x.end || x.end > a),
+      );
+    const error =
+      a && b && b <= a
+        ? "End time must be after start time."
+        : conflict
+          ? "Time overlaps with " +
+            conflict.title +
+            " (" +
+            conflict.start.replace("T", " ") +
+            " – " +
+            (conflict.end?.replace("T", " ") || "Continue") +
+            "). Edit the existing task or choose another time."
+          : "";
+    start.setCustomValidity(error);
+    out.classList.toggle("invalid", !!error);
+    out.textContent =
+      error ||
+      (open
+        ? "Ongoing · Edit this task and select Completed to enter its end time."
+        : a && b
+          ? "Duration: " + workDuration(a, b)
+          : "Enter start and end times to see duration.");
+  }
+  form.addEventListener("input", update);
+  form.addEventListener("change", update);
+  update();
+}
 const workCols = [
   "actor",
   "station",
   "type",
   "start",
   "end",
-  "hours",
+  "duration",
   "title",
   "description",
   "status",
@@ -968,7 +1046,7 @@ function render() {
           add("Log work", "work") +
             table(
               w.slice(-5).reverse(),
-              ["date", "actor", "title", "hours", "status"],
+              ["date", "actor", "title", "duration", "status"],
               workActs,
             ),
         );
@@ -1735,8 +1813,20 @@ function openForm(a, id) {
           f("type", ["Duty Time", "Over Duty", "Off Day"], w.type),
           f("status", ["Completed", "Ongoing", "Pending"], w.status),
         ) +
-        f("start", "datetime-local", w.start || date() + "T09:00") +
-        f("end", "datetime-local", w.end || date() + "T10:00") +
+        '<div class="workTime"><strong id="dhakaClock"></strong>' +
+        row(
+          f(
+            "start",
+            "datetime-local",
+            w.start || dhakaMinute(),
+            false,
+            "Start Time",
+          ),
+          '<label>End Time<input name="end" type="datetime-local" value="' +
+            esc(w.end || "") +
+            '"><span id="workContinue" hidden>Continue</span></label>',
+        ) +
+        '<output id="workDuration" aria-live="polite"></output></div>' +
         f("title", "text", w.title) +
         f("description", "area", w.description) +
         upload();
@@ -1848,6 +1938,7 @@ function openForm(a, id) {
     footer.append(submit);
   } else modal.append(footer);
   modal.showModal();
+  if (a === "work") setupWorkTimes(id);
   loadSignatures(modal).catch((err) => alert(err.message));
   if (a === "user") {
     const role = modal.querySelector('[name="role"]');
@@ -2019,14 +2110,15 @@ async function documentPrint(a, id) {
 }
 function totals(rows) {
   let last = {},
-    hours = { "Duty Time": 0, "Over Duty": 0, "Off Day": 0 };
+    minutes = { "Duty Time": 0, "Over Duty": 0, "Off Day": 0 };
   for (const x of [...rows].sort(
     (a, b) => a.start.localeCompare(b.start) || a.id - b.id,
   )) {
+    if (x.end === "Continue") continue;
     const end = Date.parse(x.end.replace(" ", "T") + "+06:00"),
       start = Date.parse(x.start.replace(" ", "T") + "+06:00");
-    hours[x.type] +=
-      Math.max(0, end - Math.max(start, last[x.owner] || 0)) / 36e5;
+    minutes[x.type] +=
+      Math.max(0, end - Math.max(start, last[x.owner] || 0)) / 60000;
     last[x.owner] = Math.max(end, last[x.owner] || 0);
   }
   return (
@@ -2036,8 +2128,8 @@ function totals(rows) {
       .map((k) => rows.filter((x) => x.status === k).length + " " + k)
       .join(" · ") +
     " · " +
-    Object.entries(hours)
-      .map(([k, v]) => k + " " + v.toFixed(2) + " h")
+    Object.entries(minutes)
+      .map(([k, v]) => k + " " + durationText(v))
       .join(" · ")
   );
 }

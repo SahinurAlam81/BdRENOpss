@@ -1173,29 +1173,51 @@ function api(s, b, key, res) {
         req(c.req).status = "Completed";
       break;
     case "work": {
-      const f = fields(
-          "title",
-          "description",
-          "start",
-          "end",
-          "type",
-          "status",
-        ),
+      const f = fields("title", "description", "start", "type", "status"),
         date = f.start.slice(0, 10),
-        old = s.work[id - 1];
-      check(!id || old.owner === u.id);
+        old = s.work[id - 1],
+        ongoing = f.status === "Ongoing";
+      check(!id || old?.owner === u.id);
       check(
         ["Duty Time", "Over Duty", "Off Day"].includes(f.type) &&
           ["Completed", "Pending", "Ongoing"].includes(f.status),
       );
+      f.end = ongoing ? "" : fields("end").end;
+      const validTime = (value) => {
+        if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return false;
+        const d = new Date(value + "Z");
+        return (
+          Number.isFinite(d.getTime()) && d.toISOString().slice(0, 16) === value
+        );
+      };
+      check(
+        validTime(f.start) &&
+          (ongoing || (validTime(f.end) && f.end > f.start)),
+        "Enter valid Dhaka times. End time must be after start time.",
+      );
+      const conflict = s.work.find(
+        (y) =>
+          y.owner === u.id &&
+          y.id !== id &&
+          (!f.end || y.start < f.end) &&
+          (!y.end || y.end > f.start),
+      );
+      if (conflict)
+        check(
+          false,
+          "Time overlaps with " +
+            conflict.title +
+            " (" +
+            conflict.start.replace("T", " ") +
+            " – " +
+            (conflict.end?.replace("T", " ") || "Continue") +
+            "). Edit the existing task or choose another time.",
+        );
       const schedule =
         old?.date === date
           ? old.schedule
           : u.schedule.find((y) => y.date <= date);
-      check(
-        schedule && new Date(f.end) > new Date(f.start),
-        "Check time range and assigned schedule",
-      );
+      check(schedule, "No assigned schedule for this date");
       const off = schedule.off?.includes(
         new Date(f.start).toLocaleString("en-US", { weekday: "short" }),
       );
@@ -1203,21 +1225,17 @@ function api(s, b, key, res) {
         end = date + "T" + schedule.end;
       const expected = off
         ? "Off Day"
-        : f.start >= start && f.end <= end
-          ? "Duty Time"
-          : f.end <= start || f.start >= end
-            ? "Over Duty"
-            : "Split regular and extra hours";
-      const overlap = s.work.some(
-        (y) =>
-          y.owner === u.id && y.id !== id && y.start < f.end && y.end > f.start,
-      );
-      const warning = [
-        overlap ? "Overlapping time" : "",
-        expected !== f.type ? "Schedule suggests: " + expected : "",
-      ]
-        .filter(Boolean)
-        .join(" • ");
+        : ongoing
+          ? f.start >= start && f.start < end
+            ? "Duty Time"
+            : "Over Duty"
+          : f.start >= start && f.end <= end
+            ? "Duty Time"
+            : f.end <= start || f.start >= end
+              ? "Over Duty"
+              : "Split regular and extra hours";
+      const warning =
+        expected !== f.type ? "Schedule suggests: " + expected : "";
       if (warning && !b.accept) return { warning };
       const n = id || s.work.length + 1;
       s.work[n - 1] = {

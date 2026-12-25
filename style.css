@@ -710,3 +710,28 @@ dialog:has(.reqSheet) {
     margin: 3px 0;
   }
 }
+
+.workTime {
+  background: #f2f8f7;
+  border-radius: 12px;
+  padding: 14px;
+  margin: 12px 0;
+  color: #116455;
+  font-variant-numeric: tabular-nums;
+}
+.workTime [hidden] {
+  display: none;
+}
+.workTime .row > label {
+  min-width: min(100%, 218px);
+}
+#workContinue {
+  padding: 12px 0;
+}
+#workDuration {
+  display: block;
+  font-weight: 600;
+}
+#workDuration.invalid {
+  color: #a32a1e;
+}
