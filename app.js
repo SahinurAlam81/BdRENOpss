@@ -355,6 +355,25 @@ function approverField(role, owner, optional = false) {
     .filter((x) => x.role === role && x.id !== owner)
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((x) => [x.id, x.name + " · " + x.station + " (@" + x.username + ")"]);
+  if (role === "Manager" && optional) {
+    return (
+      '<fieldset class="managerChoices"><legend>Send to Manager</legend>' +
+      (choices.length
+        ? "<small>Select one Manager for this requisition.</small>" +
+          choices
+            .map(
+              ([id, label]) =>
+                '<label><input type="radio" name="approver" value="' +
+                id +
+                '"><span>' +
+                esc(label) +
+                "</span></label>",
+            )
+            .join("")
+        : "<small>No active Manager. An admin can assign the Manager role under Administration → Accounts.</small>") +
+      "</fieldset>"
+    );
+  }
   return (
     f(
       "approver",
@@ -366,7 +385,7 @@ function approverField(role, owner, optional = false) {
     (choices.length
       ? ""
       : role === "Manager"
-        ? "<small>Managers appear here after an admin assigns the Manager role and they sign in to CampusNet.</small>"
+        ? "<small>No active Manager. Check Administration → Accounts.</small>"
         : "<small>No eligible " +
           role +
           " account. Ask an admin to activate one in Administration → Accounts.</small>")
@@ -1612,16 +1631,6 @@ function openForm(a, id) {
       draft.value = "Draft";
       draft.textContent = "Save draft";
       footer.append(draft);
-      const manager = modal.querySelector('select[name="approver"]');
-      manager.options[0].textContent =
-        manager.options.length > 1
-          ? "Select a Manager by name"
-          : "No eligible Manager in Our Team";
-      manager.onchange = () => {
-        submit.title = manager.value
-          ? "Send to " + manager.selectedOptions[0].textContent
-          : "Select a Manager first";
-      };
     }
     footer.append(submit);
   } else modal.append(footer);
@@ -2282,7 +2291,8 @@ document.onsubmit = async (e) => {
     if (action === "request" && b.mode === "Submit")
       alert(
         "Requisition sent to " +
-          el.elements.namedItem("approver").selectedOptions[0].textContent +
+          el.querySelector('input[name="approver"]:checked').parentElement
+            .textContent +
           ".",
       );
     if (action === "register" || action === "forgot")

@@ -74,7 +74,7 @@ try {
       off: "Fri Sat",
     });
     if (role === "Manager")
-      assert.ok(!(await send(1, "view")).approvers.some((x) => x.id === id));
+      assert.ok((await send(2, "view")).approvers.some((x) => x.id === id));
     await send(id, "login", { username, password });
   }
   await assert.rejects(

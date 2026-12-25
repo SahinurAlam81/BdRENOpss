@@ -1,4 +1,4 @@
-import { directory, isTeamManager } from "./team.mjs";
+import { directory } from "./team.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -172,7 +172,6 @@ function api(s, b, key, res) {
     stages.includes(role) &&
     person?.active &&
     person.role === role &&
-    (role !== "Manager" || isTeamManager(person)) &&
     person.id !== owner;
   function assign(q, role) {
     const person = user(b.approver);

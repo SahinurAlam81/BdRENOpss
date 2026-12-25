@@ -586,3 +586,30 @@ button:disabled {
 .managerRecipient small {
   margin-top: 8px;
 }
+.managerChoices {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.managerChoices legend {
+  font-weight: 700;
+}
+.managerChoices label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 8px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.managerChoices input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: #087967;
+}
+.managerChoices label:has(:checked) {
+  background: white;
+  border-radius: 8px;
+}
