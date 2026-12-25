@@ -34,6 +34,9 @@ const roles = [
 const title = (k) =>
   ({
     receivedBy: "Received By",
+    receiverId: "Receive by (NMSS)",
+    receiverName: "Assigned NMSS",
+    assignReceiver: "Assign NMSS",
     serial: "Serial Number",
     entryDate: "Entry date",
     assignedTo: "Assigned to",
@@ -65,13 +68,24 @@ const btn = (label, a, id = "", cls = "") =>
   esc(label) +
   "</button>";
 const box = (h, v) => '<div class="box"><h3>' + esc(h) + "</h3>" + v + "</div>";
-function field(k, t = "text", v = "", optional = false, label = title(k)) {
+function field(
+  k,
+  t = "text",
+  v = "",
+  optional = false,
+  label = title(k),
+  allowDraft = false,
+) {
   const placeholder =
     optional && ["serials", "requestedSerials"].includes(k)
       ? ' placeholder="Paste up to 100 serial numbers for the same model, brand and type. Separate with commas or new lines."'
       : "";
   const attr =
-    ' name="' + k + '" ' + (optional ? "" : "required") + placeholder;
+    ' name="' +
+    k +
+    '" ' +
+    (optional || allowDraft ? "" : "required") +
+    placeholder;
   return (
     "<label>" +
     esc(label) +
@@ -355,6 +369,43 @@ const workActs = (x) =>
 const documentsFor = (x) =>
   linkFile(x.file) +
   (x.attachments || []).map((doc) => linkFile(doc.file, doc.name)).join("");
+function receiverField(station, selected = "", optional = false) {
+  const people = data.receivers.filter(
+    (x) => x.station.toLowerCase() === station?.trim().toLowerCase(),
+  );
+  return (
+    f(
+      "receiverId",
+      [
+        [
+          "",
+          !station
+            ? "Choose a destination first"
+            : people.length
+              ? "Select NMSS receiver"
+              : "No active NMSS at this station",
+        ],
+        ...people.map((x) => [x.id, x.name + " · " + x.username]),
+      ],
+      selected,
+      false,
+      "Receive by (NMSS)",
+      optional,
+    ) +
+    (station && !people.length
+      ? "<small>Ask Admin to activate an NMSS account at this university or station.</small>"
+      : "")
+  );
+}
+function needsReceiver(x) {
+  return (
+    (x.status.startsWith("Pending ") ||
+      data.deliveries.some((d) => d.req === x.id && d.received < d.qty)) &&
+    !data.receivers.some(
+      (p) => p.id === x.receiverId && p.station === x.station,
+    )
+  );
+}
 function approverField(role, owner, optional = false, preview = false) {
   const choices = data.approvers
     .filter((x) => x.role === role && x.id !== owner)
@@ -470,6 +521,8 @@ function requisitionSheet(r) {
     esc(r.from) +
     "<br>To: " +
     esc(r.station) +
+    "<br>Receive by (NMSS): " +
+    esc(r.receiverName || "Unassigned") +
     "</p><p><strong>Purpose</strong><br>" +
     esc(r.purpose) +
     "</p>" +
@@ -569,7 +622,9 @@ function dashboardProgress(r, d, c) {
         assignedTo:
           x.assignedTo ||
           (passes.some((y) => y.pending) || docs.some((y) => !y.signed)
-            ? "NMSS · " + x.station
+            ? (x.receiverName || docs.at(-1)?.actor || "Awaiting NMSS assignment") +
+              " · " +
+              x.station
             : ["Draft", "Returned"].includes(x.status)
               ? x.actor
               : "—"),
@@ -609,6 +664,9 @@ const reqActs = (x) =>
     : "") +
   (u.role === "Admin" && !x.lines.some((l) => l.sent || l.gateId)
     ? btn("Delete", "deleteRequest", x.id, "danger")
+    : "") +
+  (u.role === "Admin" && needsReceiver(x)
+    ? btn("Assign NMSS", "assignReceiver", x.id)
     : "") +
   (u.role === "Admin" && needsAssignment(x)
     ? btn("Assign " + x.status.slice(8), "assign", x.id)
@@ -986,6 +1044,7 @@ function render() {
               "at",
               "actor",
               "station",
+              "receiverName",
               "purpose",
               "items",
               "status",
@@ -1522,7 +1581,10 @@ function openForm(a, id) {
           false,
           "From (BdREN)",
         ) +
-        suggest("station", "To", stations(), r.station) +
+        suggest("station", "To · university / station", stations(), r.station) +
+        '<div id="receiverChoice">' +
+        receiverField(r.station, r.receiverId, true) +
+        "</div>" +
         "<h3>Equipment</h3><small>Choose a model with its brand and type. If specifying serials, enter one per unit.</small>" +
         (!models().length
           ? "<p>Add a model under Administration → Catalogue before submitting.</p>"
@@ -1536,6 +1598,10 @@ function openForm(a, id) {
         signatureField() +
         documentsFor(r) +
         '<label>University emails, request letters and supporting files<input type="file" name="docs" multiple accept=".pdf,.jpg,.jpeg,.png"></label><small>PDF, JPG or PNG · up to 10 files, 5 MB total per save. Existing attachments are retained.</small>';
+      break;
+    case "assignReceiver":
+      label = "Assign NMSS";
+      h = esc("RQ-" + r.id + " · " + r.station) + receiverField(r.station);
       break;
     case "assign":
       label = "Assign reviewer";
@@ -1850,7 +1916,17 @@ function openForm(a, id) {
     input.oninput = checkMatch;
     input.form.onchange = checkMatch;
   }
-  if (a === "request") updateLines();
+  if (a === "request") {
+    const destination = modal.querySelector('[name="station"]');
+    destination.oninput = () => {
+      $("#receiverChoice").innerHTML = receiverField(
+        destination.value,
+        "",
+        true,
+      );
+    };
+    updateLines();
+  }
 }
 async function documentPrint(a, id) {
   if (a === "reqPrint") {
@@ -2381,6 +2457,8 @@ document.onsubmit = async (e) => {
         data.entries.find((y) => y.id === record).history?.length || 0;
     if (action === "request") {
       b.mode = e.submitter?.value === "Draft" ? "Draft" : "Submit";
+      if (b.mode === "Submit" && !b.receiverId)
+        throw Error("Select the NMSS receiver at the destination.");
       if (b.mode === "Submit" && !b.approver)
         throw Error("Select a Manager to submit, or save a draft.");
       const uploads = fd.getAll("docs").filter((file) => file.size);

@@ -169,8 +169,7 @@ function api(s, b, key, res) {
     nm = u.role === "NMSS",
     canRequest = (admin && u.id === 1) || (!nm && u.canRequest === true),
     canStock = (admin && u.id === 1) || (!nm && u.canStock === true),
-    inventory = store || canStock,
-    all = has("Manager", "GM", "Procurement", "Store Officer");
+    inventory = store || canStock;
   const stages = ["Manager", "GM", "Procurement"];
   const eligible = (person, role, owner) =>
     stages.includes(role) &&
@@ -188,8 +187,37 @@ function api(s, b, key, res) {
   }
   const req = (n) => s.requests[n - 1],
     dest = (n) => s.stations.find((x) => x.name === n);
-  const visible = (x) =>
-    all || (nm ? x.station === u.station : x.owner === u.id);
+  const activeReceiver = (id, station) => {
+    const person = user(id);
+    return person?.active &&
+      person.role === "NMSS" &&
+      person.station === station
+      ? person
+      : null;
+  };
+  function setReceiver(q) {
+    const person = activeReceiver(b.receiverId, q.station);
+    check(person, "Select an active NMSS receiver at the destination station");
+    q.receiverId = person.id;
+    q.receiverName = person.name;
+  }
+  const visible = (q) =>
+    admin ||
+    (q &&
+      !q.deleted &&
+      !nm &&
+      (q.owner === u.id ||
+        (q.approver === u.id && q.status === u.role) ||
+        q.decisions.some(
+          (v) =>
+            v.uid === u.id &&
+            v.role === u.role &&
+            stages.includes(v.role) &&
+            ["Approve", "Return", "Reject"].includes(v.decision),
+        )));
+  const assignedDelivery = (d) =>
+    nm && d.station === u.station && req(d.req)?.receiverId === u.id;
+  const ownReceipt = (c) => nm && c.station === u.station && c.uid === u.id;
   const mine = (x) =>
     admin || x.owner === u.id || user(x.owner)?.supervisor === u.id;
   const clean = ({ hash, signature, ...rest }) => rest;
@@ -330,6 +358,17 @@ function api(s, b, key, res) {
           ]
         : undefined,
       team: directory(s.users),
+      receivers:
+        admin || canRequest
+          ? s.users
+              .filter((p) => p.active && p.role === "NMSS")
+              .map(({ id, name, username, station }) => ({
+                id,
+                name,
+                username,
+                station,
+              }))
+          : [],
       approvers: s.users
         .filter((x) => eligible(x, x.role, null))
         .map(({ id, name, role, username, station }) => ({
@@ -388,7 +427,7 @@ function api(s, b, key, res) {
         : [],
       requests: nm ? [] : s.requests.filter((q) => !q.deleted && visible(q)),
       deliveries: s.deliveries
-        .filter(visible)
+        .filter((d) => (nm ? assignedDelivery(d) : visible(req(d.req))))
         .map((d) =>
           nm
             ? {
@@ -405,7 +444,9 @@ function api(s, b, key, res) {
               }
             : d,
         ),
-      challans: s.challans.filter(visible),
+      challans: s.challans.filter((c) =>
+        nm ? ownReceipt(c) : visible(req(c.req)),
+      ),
       work: s.work.filter(mine),
       audit: admin ? s.audit : [],
     };
@@ -527,8 +568,7 @@ function api(s, b, key, res) {
         .sort((a, b) => b.date.localeCompare(a.date));
       Object.assign(x, {
         role: b.role,
-        canRequest:
-          b.role !== "NMSS" && b.canRequest === true,
+        canRequest: b.role !== "NMSS" && b.canRequest === true,
         canStock: b.role !== "NMSS" && b.canStock === true,
         station: b.station,
         supervisor: Number(b.supervisor),
@@ -848,6 +888,11 @@ function api(s, b, key, res) {
         decisions: [],
         id: id || s.requests.length + 1,
       };
+      row.station =
+        s.stations.find(
+          (st) => st.name.toLowerCase() === row.station.trim().toLowerCase(),
+        )?.name || row.station;
+      if (row.status === "Manager" || b.receiverId) setReceiver(row);
       if (row.status === "Manager") {
         assign(row, "Manager");
         row.signature = signature();
@@ -859,6 +904,24 @@ function api(s, b, key, res) {
         });
       }
       s.requests[row.id - 1] = row;
+      break;
+    }
+    case "assignReceiver": {
+      check(
+        admin &&
+          r &&
+          !r.deleted &&
+          !activeReceiver(r.receiverId, r.station) &&
+          (stages.includes(r.status) ||
+            s.deliveries.some((d) => d.req === r.id && d.received < d.qty)),
+      );
+      setReceiver(r);
+      r.decisions.push({
+        ...stamp,
+        decision: "Assign NMSS",
+        recipient: r.receiverId,
+        forwardedTo: r.receiverName,
+      });
       break;
     }
     case "assign": {
@@ -900,6 +963,10 @@ function api(s, b, key, res) {
         check(
           dest(r.station),
           "Register the destination station before approval",
+        );
+        check(
+          activeReceiver(r.receiverId, r.station),
+          "Ask Admin to assign an active NMSS at this station before issuing the Gate Pass",
         );
         const extra = Array.isArray(b.gateSerials) ? [...b.gateSerials] : [];
         for (const line of r.lines) {
@@ -988,7 +1055,7 @@ function api(s, b, key, res) {
       break;
     case "issue":
     case "receive": {
-      check(nm && d.station === u.station);
+      check(assignedDelivery(d));
       if (a === "issue") {
         d.issues.push({ ...stamp, ...fields("note") });
         break;
@@ -1074,7 +1141,7 @@ function api(s, b, key, res) {
       break;
     }
     case "sign":
-      check(nm && c.station === u.station && !c.signed);
+      check(ownReceipt(c) && !c.signed);
       c.signed = file();
       check(c.signed, "Attach signed copy");
       c.upload = stamp;

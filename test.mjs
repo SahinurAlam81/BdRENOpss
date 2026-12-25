@@ -69,7 +69,7 @@ try {
       role,
       canRequest: id === 2,
       canStock: id === 6,
-      station: id === 7 ? "Campus" : "BdREN",
+      station: [7, 8].includes(id) ? "Campus" : "BdREN",
       status: "Active",
       date,
       start: "09:00",
@@ -139,6 +139,7 @@ try {
     send(2, "request", {
       from: "A",
       station: "Campus",
+      receiverId: 7,
       purpose: "Test",
       approver: 3,
       lines: [{ model, qty: 1, serials: "A" }],
@@ -150,9 +151,24 @@ try {
     from: "A",
     approver: 3,
     station: "Campus",
+    receiverId: 7,
     purpose: "Upgrade",
     lines: [{ model, qty: 3, serials: "A B C" }],
   });
+  for (const id of [4, 5, 6, 7, 8, 9, 10, 11])
+    assert.deepEqual((await send(id, "view")).requests, []);
+  for (const receiverId of [undefined, 3, 7])
+    await assert.rejects(
+      send(2, "request", {
+        station: receiverId === 7 ? "BdREN" : "Campus",
+        from: "A",
+        purpose: "Validation",
+        lines: [{ model, qty: 1, serials: "A" }],
+        receiverId,
+        approver: 3,
+      }),
+      /NMSS/,
+    );
   await assert.rejects(send(4, "review", { id: 1, decision: "Approve" }));
   await assert.rejects(
     send(3, "review", { id: 1, decision: "Approve", approver: 5 }),
@@ -185,6 +201,19 @@ try {
   );
   await assert.rejects(send(6, "dispatch", { id: 1, model, qty: 3 }));
   const gate = (await send(5, "view")).deliveries[0];
+  for (const id of [6, 8, 9, 10, 11]) {
+    const other = await send(id, "view");
+    assert.deepEqual(other.requests, []);
+    assert.deepEqual(other.deliveries, []);
+    await assert.rejects(
+      send(id, "file", { id: gate.signature }),
+      /Access denied/,
+    );
+  }
+  for (const id of [2, 3, 4, 5])
+    assert.equal((await send(id, "view")).requests[0].receiverName, "user7");
+  await assert.rejects(send(8, "issue", { id: 1, note: "Other NMSS" }));
+  await assert.rejects(send(1, "assignReceiver", { id: 1, receiverId: 8 }));
   assert.equal(gate.role, "Procurement");
   assert.deepEqual(gate.serials, ["A", "B", "C"]);
   assert.equal((await send(1, "view")).requests[0].lines[0].sent, 0);
@@ -232,6 +261,11 @@ try {
   await Promise.all([send(7, "receive", receipt), send(7, "receive", receipt)]);
   await verify(8, 1);
   const challan = (await send(7, "view")).challans[0];
+  await assert.rejects(send(8, "sign", { id: 1, file: fixture }));
+  await assert.rejects(
+    send(8, "file", { id: challan.devicePicture }),
+    /Access denied/,
+  );
   assert.ok(challan.devicePicture && challan.signature);
   assert.equal(challan.actor, "user7");
   await assert.rejects(
@@ -397,6 +431,7 @@ try {
     from: "A",
     approver: 3,
     station: "Campus",
+    receiverId: 7,
     purpose: "New lab",
     phone: "0100",
     lines: [
@@ -679,6 +714,18 @@ try {
     send(11, "review", { id: routed.id, decision: "Approve" }),
     /approved serial/,
   );
+  await send(1, "user", {
+    ...access,
+    id: 7,
+    role: "NMSS",
+    station: "Campus",
+    status: "Inactive",
+  });
+  await assert.rejects(
+    send(2, "assignReceiver", { id: routed.id, receiverId: 8 }),
+  );
+  await send(1, "assignReceiver", { id: routed.id, receiverId: 8 });
+  assert.equal((await send(11, "view")).requests.at(-1).receiverName, "user8");
   console.log("Workflow and directory checks passed");
 } finally {
   child.kill();
