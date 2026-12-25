@@ -350,46 +350,57 @@ const workActs = (x) =>
 const documentsFor = (x) =>
   linkFile(x.file) +
   (x.attachments || []).map((doc) => linkFile(doc.file, doc.name)).join("");
-function approverField(role, owner, optional = false) {
+function approverField(role, owner, optional = false, preview = false) {
   const choices = data.approvers
     .filter((x) => x.role === role && x.id !== owner)
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map((x) => [x.id, x.name + " · " + x.station + " (@" + x.username + ")"]);
-  if (role === "Manager" && optional) {
-    return (
-      '<fieldset class="managerChoices"><legend>Send to Manager</legend>' +
-      (choices.length
-        ? "<small>Select one Manager for this requisition.</small>" +
-          choices
-            .map(
-              ([id, label]) =>
-                '<label><input type="radio" name="approver" value="' +
-                id +
-                '"><span>' +
-                esc(label) +
-                "</span></label>",
-            )
-            .join("")
-        : "<small>No active Manager. An admin can assign the Manager role under Administration → Accounts.</small>") +
-      "</fieldset>"
-    );
-  }
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const label = role === "Procurement" ? "Procurement officer" : role;
+  const group = preview ? "preview" + role : "approver";
   return (
-    f(
-      "approver",
-      optional ? choices : [["", "Select " + role], ...choices],
-      "",
-      optional,
-      role === "Manager" ? "Send to Manager · Our Team" : "Send to " + role,
-    ) +
+    '<fieldset class="managerChoices"><legend>Send to ' +
+    label +
+    " (" +
+    choices.length +
+    ")</legend>" +
     (choices.length
-      ? ""
-      : role === "Manager"
-        ? "<small>No active Manager. Check Administration → Accounts.</small>"
-        : "<small>No eligible " +
-          role +
-          " account. Ask an admin to activate one in Administration → Accounts.</small>")
+      ? "<small>Select one " +
+        label +
+        " for this requisition.</small>" +
+        choices
+          .map(
+            (x) =>
+              '<label><input type="radio" name="' +
+              group +
+              '" value="' +
+              x.id +
+              '" ' +
+              (optional || preview ? "" : "required") +
+              "><span>" +
+              esc(x.name + " · " + x.station + " (@" + x.username + ")") +
+              "</span></label>",
+          )
+          .join("")
+      : "<small>No eligible " +
+        label +
+        ". Activate an account with this role under Administration → Accounts.</small>") +
+    "</fieldset>"
   );
+}
+function previewApprovals() {
+  modal.innerHTML =
+    "<h2>Approval lists</h2><p>Preview only. Selecting names here does not send or approve a requisition. In a live request the requester is excluded.</p>" +
+    ["Manager", "GM", "Procurement"]
+      .map((role, i) =>
+        box(
+          ["Requester", "Manager", "GM"][i] + " → " + role,
+          approverField(role, null, true, true),
+        ),
+      )
+      .join("") +
+    '<footer class="dialogActions">' +
+    btn("Close", "close") +
+    "</footer>";
+  modal.showModal();
 }
 const needsAssignment = (x) =>
   x.status.startsWith("Pending ") &&
@@ -854,6 +865,9 @@ function render() {
     case "Requisitions":
     case "Approvals":
       html =
+        (admin && page === "Approvals"
+          ? btn("Preview approval lists", "previewApprovals")
+          : "") +
         (page === "Requisitions" && canRequest
           ? add("Create Requisition", "request")
           : "") +
@@ -1683,7 +1697,7 @@ function openForm(a, id) {
       const skip = e.target.value !== "Approve";
       $("#nextReviewer").hidden = skip;
       $("#nextReviewer")
-        .querySelectorAll("select,textarea")
+        .querySelectorAll("input,select,textarea")
         .forEach((el) => (el.disabled = skip));
     };
   }
@@ -2158,6 +2172,8 @@ document.onclick = async (e) => {
         return login();
       case "stockSerials":
         return await showStockSerials(id);
+      case "previewApprovals":
+        return previewApprovals();
       case "typeStock":
         return showTypeStock(id);
       case "nav": {
@@ -2229,6 +2245,14 @@ document.onsubmit = async (e) => {
       b.status = original.status;
       b.at = original.at;
     }
+    if (
+      (action === "assign" ||
+        (action === "review" &&
+          b.decision === "Approve" &&
+          u.role !== "Procurement")) &&
+      !b.approver
+    )
+      throw Error("Select an eligible reviewer before continuing.");
     if (action === "review") b.gateSerials = fd.getAll("gateSerials");
     if (action === "receive") {
       const values = b.serials.split(/[\s,;]+/).filter(Boolean);
