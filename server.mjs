@@ -216,7 +216,10 @@ function api(s, b, key, res) {
           commitments.push(d);
     }
     return [
-      ...new Set([...s.stock.map((x) => x.location), ...extraLocations]),
+      ...new Set([
+        ...s.stock.filter((x) => !x.deleted).map((x) => x.location),
+        ...extraLocations,
+      ]),
     ].map((location) => {
       const items = s.models.map(({ model }) => {
         const rows = s.stock.filter(
@@ -325,8 +328,18 @@ function api(s, b, key, res) {
             }),
           )
         : [],
-      entries: inventory ? s.stock : [],
-      requests: s.requests.filter(visible),
+      entries: inventory
+        ? s.stock
+            .map((entry, i) => ({
+              ...entry,
+              id: i + 1,
+              blocked: admin
+                ? entry.serials.filter((z) => allocated.has(z) || locked.has(z))
+                : undefined,
+            }))
+            .filter((entry) => !entry.deleted)
+        : [],
+      requests: s.requests.filter((q) => !q.deleted && visible(q)),
       deliveries: s.deliveries.filter(visible),
       challans: s.challans.filter(visible),
       work: s.work.filter(mine),
@@ -470,51 +483,125 @@ function api(s, b, key, res) {
       check(admin);
       catalogueKey();
       break;
+    case "transfer":
+    case "deleteStock":
     case "correct": {
       check(admin);
       const old = s.stock[id - 1];
       check(
-        old && (old.history?.length || 0) === b.version,
+        old && !old.deleted && (old.history?.length || 0) === b.version,
         "Entry changed. Refresh before editing.",
       );
-      check(
-        note.trim() && valid(qty) && known(model),
-        "Select a catalogue model, positive quantity and correction reason",
-      );
-      check(
-        serials.length <= 100 &&
-          serials.length <= qty &&
-          (old.qty > 0 || !serials.length),
-        "Check serial count",
-      );
-      const location =
-        b.location === undefined ? old.location : fields("location").location;
-      const other = new Set(
-        s.stock.filter((y) => y !== old).flatMap((y) => y.serials),
-      );
-      for (const z of old.serials)
-        if (allocated.has(z) || locked.has(z))
-          check(
-            location === old.location &&
-              model === old.model &&
-              serials.includes(z),
-            "Cannot change a reserved or received serial: " + z,
-          );
-      for (const z of serials)
-        check(
-          !other.has(z) && (!allocated.has(z) || old.serials.includes(z)),
-          "Duplicate or received serial: " + z,
-        );
+      check(note.trim(), "Enter a reason");
       const originalSources = sources();
       const { history = [], ...before } = old;
-      s.stock[id - 1] = {
-        ...before,
-        location,
-        model,
-        qty: old.qty < 0 ? -qty : qty,
-        serials,
-        history: [...history, { before, ...stamp, reason: note }],
-      };
+      const event = { before, ...stamp, action: a, reason: note };
+      let location = old.location;
+      if (a === "transfer") {
+        model = old.model;
+        location = fields("location").location;
+        check(
+          location.toLowerCase() !== old.location.toLowerCase(),
+          "Choose a different destination store",
+        );
+        check(
+          serials.length &&
+            serials.length <= old.qty &&
+            serials.every(
+              (z) =>
+                old.serials.includes(z) && !locked.has(z) && !allocated.has(z),
+            ),
+          "Select available serials from this entry only",
+        );
+        const selected = new Set(serials);
+        Object.assign(event, { location, serials });
+        if (old.qty === serials.length) {
+          old.location = location;
+        } else {
+          old.qty -= serials.length;
+          old.serials = old.serials.filter((z) => !selected.has(z));
+          event.target = s.stock.length + 1;
+          s.stock.push({
+            ...stamp,
+            date: before.date,
+            model,
+            condition: old.condition,
+            qty: serials.length,
+            location,
+            serials,
+            note,
+            history: [
+              {
+                ...stamp,
+                action: "transferIn",
+                source: id,
+                from: before.location,
+                reason: note,
+                serials,
+              },
+            ],
+          });
+        }
+        old.history = [...history, event];
+      } else if (a === "deleteStock") {
+        model = old.model;
+        check(
+          old.qty > 0 &&
+            !history.some(
+              (h) => h.action === "transferIn" || h.action === "transfer",
+            ),
+          "Transferred entries must retain their movement history",
+        );
+        check(
+          old.serials.every((z) => !allocated.has(z) && !locked.has(z)),
+          "Cannot delete reserved or received serials",
+        );
+        // Preserve the original row and its stable position in the audit trail.
+        s.stock[id - 1] = {
+          deleted: true,
+          qty: 0,
+          serials: [],
+          history: [...history, event],
+        };
+      } else {
+        check(
+          note.trim() && valid(qty) && known(model),
+          "Select a catalogue model, positive quantity and correction reason",
+        );
+        check(
+          serials.length <= 100 &&
+            serials.length <= qty &&
+            (old.qty > 0 || !serials.length),
+          "Check serial count",
+        );
+        location =
+          b.location === undefined ? old.location : fields("location").location;
+        const other = new Set(
+          s.stock.filter((y) => y !== old).flatMap((y) => y.serials),
+        );
+        for (const z of old.serials)
+          if (allocated.has(z) || locked.has(z))
+            check(
+              location === old.location &&
+                model === old.model &&
+                serials.includes(z),
+              "Cannot change a reserved or received serial: " + z,
+            );
+        for (const z of serials)
+          check(
+            !other.has(z) && (!allocated.has(z) || old.serials.includes(z)),
+            "Duplicate or received serial: " + z,
+          );
+
+        s.stock[id - 1] = {
+          ...before,
+          location,
+          model,
+          qty: old.qty < 0 ? -qty : qty,
+          serials,
+          history: [...history, event],
+        };
+      }
       for (const pos of positions().filter((y) =>
         [model, old.model].includes(y.model),
       )) {
@@ -602,6 +689,23 @@ function api(s, b, key, res) {
         serials,
         note,
       });
+      break;
+    }
+    case "deleteRequest": {
+      check(admin && r && !r.deleted);
+      check(note.trim(), "Enter a reason");
+      check(
+        r.status === b.status && r.at === b.at,
+        "Requisition changed. Refresh before deleting.",
+      );
+      check(
+        !s.deliveries.some((d) => d.req === id) &&
+          r.lines.every((l) => !l.sent),
+        "Dispatched requisitions cannot be deleted",
+      );
+      r.deleted = { ...stamp, reason: note, status: r.status };
+      r.reserved = false;
+      r.status = "Deleted";
       break;
     }
     case "request": {

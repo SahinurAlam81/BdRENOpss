@@ -525,3 +525,44 @@ dialog:has(.typeStock) {
   position: sticky;
   top: 0;
 }
+button.danger {
+  color: #aa281b;
+}
+.pickSerials {
+  max-height: 230px;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  border: 1px solid #d4dfea;
+  border-radius: 10px;
+}
+.pickSerials label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+.pickSerials label[hidden] {
+  display: none;
+}
+.pickSerials input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: #087967;
+}
+.pickSerials label:has(:checked) {
+  background: #e3f4ef;
+}
+#moveCount {
+  display: block;
+  padding-top: 10px;
+  color: #087967;
+  font-weight: 600;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

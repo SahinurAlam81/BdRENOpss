@@ -447,6 +447,67 @@ try {
     ).balance,
     3,
   );
+  const aps = Array.from({ length: 100 }, (_, i) => "AP-" + i);
+  await send(1, "stock", {
+    ...batch,
+    model: "AP100",
+    type: "AP",
+    serials: aps.join(","),
+  });
+  const entry = (await send(1, "view")).entries.at(-1);
+  const transfer = {
+    id: entry.id,
+    serials: aps.slice(0, 20).join(","),
+    version: 0,
+    note: "Move APs",
+    location: "Store B",
+  };
+  await assert.rejects(send(2, "transfer", transfer));
+  await assert.rejects(
+    send(1, "transfer", { ...transfer, serials: "unknown" }),
+  );
+  await send(1, "transfer", transfer);
+  await assert.rejects(send(1, "transfer", transfer));
+  const after = await send(1, "view");
+  const split = after.entries.filter((y) => y.model === "AP100");
+  assert.deepEqual(
+    split.map((y) => [y.location, y.qty]),
+    [
+      ["A", 80],
+      ["Store B", 20],
+    ],
+  );
+  assert.deepEqual(split[0].serials, aps.slice(20));
+  assert.deepEqual(split[1].serials, aps.slice(0, 20));
+  assert.equal(after.stock.find((y) => y.model === "AP100").balance, 100);
+  await assert.rejects(
+    send(1, "deleteStock", { id: entry.id, version: 1, note: "test" }),
+  );
+  await send(1, "stock", { ...huawei, serials: "TEMP1 TEMP2" });
+  const temp = (await send(1, "view")).entries.at(-1);
+  const remove = { id: temp.id, version: 0, note: "Incorrect entry" };
+  await assert.rejects(send(2, "deleteStock", remove));
+  await send(1, "deleteStock", remove);
+  assert.ok(!(await send(1, "view")).entries.some((y) => y.id === temp.id));
+  const discard = {
+    id: draft.id,
+    status: "Manager",
+    at: (await send(1, "view")).requests.find((y) => y.id === draft.id).at,
+    note: "Duplicate",
+  };
+  await assert.rejects(send(2, "deleteRequest", discard));
+  await send(1, "deleteRequest", discard);
+  assert.ok(!(await send(1, "view")).requests.some((y) => y.id === draft.id));
+  const shipped = after.requests.find((y) => y.id === 1);
+  await assert.rejects(
+    send(1, "deleteRequest", {
+      ...discard,
+      id: 1,
+      status: shipped.status,
+      at: shipped.at,
+    }),
+    /Dispatched/,
+  );
   console.log("Workflow and directory checks passed");
 } finally {
   child.kill();

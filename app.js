@@ -353,6 +353,9 @@ const reqActs = (x) =>
   ["Draft", "Returned", "Ready for Dispatch"].includes(x.status)
     ? btn(x.status === "Draft" ? "Edit draft" : "Revise", "request", x.id)
     : "") +
+  (u.role === "Admin" && !x.lines.some((l) => l.sent)
+    ? btn("Delete", "deleteRequest", x.id, "danger")
+    : "") +
   (x.owner !== u.id && x.status === "Pending " + u.role
     ? btn("Review", "review", x.id)
     : "") +
@@ -1104,10 +1107,58 @@ function openForm(a, id) {
         f("address");
       break;
     case "corrections":
-      details = data.entries[id - 1].history;
+      details = data.entries.find((y) => y.id === id).history;
       break;
+    case "transfer": {
+      const entry = data.entries.find((y) => y.id === id);
+      h =
+        "<p>" +
+        esc(modelLabel(entry.model) + " · From (BdREN): " + entry.location) +
+        "</p>" +
+        locationField("") +
+        "<small>Choose or enter the destination store.</small>" +
+        f("findSerial", "search", "", true, "Search serial numbers") +
+        '<div class="pickSerials">' +
+        entry.serials
+          .map(
+            (z) =>
+              '<label><input type="checkbox" name="selected" value="' +
+              esc(z) +
+              '" ' +
+              (entry.blocked.includes(z) ? "disabled" : "") +
+              ">" +
+              esc(z) +
+              (entry.blocked.includes(z) ? " · Unavailable" : "") +
+              "</label>",
+          )
+          .join("") +
+        '</div><output id="moveCount" aria-live="polite"></output>' +
+        f("note", "area", "", false, "Reason for transfer");
+      label = "Transfer selected";
+      break;
+    }
+    case "deleteRequest":
+    case "deleteStock": {
+      const entry = data.entries.find((y) => y.id === id);
+      h =
+        "<p>" +
+        esc(
+          a === "deleteRequest"
+            ? "RQ-" + id + " · " + r.station + " · " + r.purpose
+            : modelLabel(entry.model) +
+                " · " +
+                entry.location +
+                " · " +
+                entry.qty +
+                " units",
+        ) +
+        "</p><p>This removes the record from active lists and keeps its audit history.</p>" +
+        f("note", "area", "", false, "Reason for deletion");
+      label = "Confirm delete";
+      break;
+    }
     case "correct": {
-      const entry = data.entries[id - 1];
+      const entry = data.entries.find((y) => y.id === id);
       h =
         "<p>" +
         (entry.qty < 0
@@ -1192,7 +1243,7 @@ function openForm(a, id) {
             : [["", "No stock locations yet"]],
           r.from,
           false,
-          "From",
+          "From (BdREN)",
         ) +
         suggest("station", "To", stations(), r.station) +
         "<h3>Equipment</h3><small>Choose a model with its brand and type. If specifying serials, enter one per unit.</small>" +
@@ -1210,7 +1261,14 @@ function openForm(a, id) {
       break;
     case "review":
       h =
-        esc((r.from || "Store") + " → " + r.station + " · " + r.purpose) +
+        esc(
+          "From (BdREN): " +
+            (r.from || "Store") +
+            " → " +
+            r.station +
+            " · " +
+            r.purpose,
+        ) +
         table(r.lines, ["model", "brand", "type", "serials", "qty"]) +
         "<p>" +
         esc(r.actor + " · " + (r.note || "")) +
@@ -1221,7 +1279,7 @@ function openForm(a, id) {
       break;
     case "dispatch":
       h =
-        esc((r.from || "Store") + " → " + r.station) +
+        esc("From (BdREN): " + (r.from || "Store") + " → " + r.station) +
         table(r.lines, ["model", "brand", "type", "serials", "qty", "sent"]) +
         f(
           "model",
@@ -1293,6 +1351,9 @@ function openForm(a, id) {
     "<h2>" +
     esc(
       {
+        transfer: "Transfer selected serials",
+        deleteStock: "Delete stock entry?",
+        deleteRequest: "Delete requisition?",
         request: id ? "Revise RQ-" + id : "Create Requisition",
         info: "Requisition history",
         workInfo: "Task history",
@@ -1317,7 +1378,9 @@ function openForm(a, id) {
                     .join(" · "),
                 ) +
                 "</p><strong>" +
-                esc((v.from || "Store") + " → " + v.station) +
+                esc(
+                  "From (BdREN): " + (v.from || "Store") + " → " + v.station,
+                ) +
                 "</strong><p>" +
                 esc(v.purpose) +
                 "</p>" +
@@ -1376,6 +1439,28 @@ function openForm(a, id) {
     footer.append(submit);
   } else modal.append(footer);
   modal.showModal();
+  if (a === "transfer") {
+    const entry = data.entries.find((y) => y.id === id);
+    const picks = [...modal.querySelectorAll('[name="selected"]')];
+    const update = () => {
+      const count = picks.filter((p) => p.checked).length;
+      $("#moveCount").textContent =
+        count +
+        " selected · " +
+        (entry.qty - count) +
+        " remaining at " +
+        entry.location;
+      submit.disabled = !count;
+    };
+    picks.forEach((p) => (p.onchange = update));
+    modal.querySelector('[name="findSerial"]').oninput = (e) => {
+      for (const p of picks)
+        p.parentElement.hidden = !p.value
+          .toUpperCase()
+          .includes(e.target.value.trim().toUpperCase());
+    };
+    update();
+  }
   if (a === "request") updateLines();
 }
 function documentPrint(a, id) {
@@ -1667,11 +1752,11 @@ function stockLedger(query = "") {
   ];
   const catalogue = new Map(data.models.map((item) => [item.model, item]));
   const groups = new Map();
-  data.entries.forEach((entry, index) => {
+  data.entries.forEach((entry) => {
     const item = catalogue.get(entry.model);
     const row = {
       ...entry,
-      id: index + 1,
+
       type: item?.type,
       brand: item?.brand,
       model: item?.modelName || entry.model,
@@ -1715,6 +1800,13 @@ function stockLedger(query = "") {
         html +=
           "<td>" +
           btn("Edit", "correct", row.id) +
+          (row.qty > 0 &&
+          !row.history?.some((h) =>
+            ["transfer", "transferIn"].includes(h.action),
+          )
+            ? btn("Delete", "deleteStock", row.id, "danger")
+            : "") +
+          (row.serials.length ? btn("Transfer", "transfer", row.id) : "") +
           (row.history?.length ? btn("History", "corrections", row.id) : "") +
           "</td>";
       html += "</tr>";
@@ -1865,8 +1957,15 @@ document.onsubmit = async (e) => {
       b.canRequest = fd.has("canRequest");
       b.canStock = fd.has("canStock");
     }
-    if (action === "correct")
-      b.version = data.entries[record - 1].history?.length || 0;
+    if (action === "deleteRequest") {
+      const original = data.requests.find((x) => x.id === record);
+      b.status = original.status;
+      b.at = original.at;
+    }
+    if (action === "transfer") b.serials = fd.getAll("selected").join(",");
+    if (["correct", "transfer", "deleteStock"].includes(action))
+      b.version =
+        data.entries.find((y) => y.id === record).history?.length || 0;
     if (action === "request") {
       b.mode = e.submitter?.value === "Draft" ? "Draft" : "Submit";
       const uploads = fd.getAll("docs").filter((file) => file.size);
