@@ -503,6 +503,41 @@ try {
     end: "17:00",
     off: "Fri Sat",
   };
+  assert.ok((await send(1, "view")).workflow.length);
+  for (const id of [2, 3, 4, 5, 6, 7])
+    assert.equal((await send(id, "view")).workflow, undefined);
+  await send(1, "user", {
+    ...access,
+    id: 8,
+    role: "NMSS",
+    station: "Campus",
+    canRequest: true,
+    canStock: true,
+  });
+  await send(8, "login", { username: "user8", password });
+  const restricted = await send(8, "view");
+  assert.equal(restricted.me.canStock, false);
+  assert.equal(restricted.me.canRequest, false);
+  assert.deepEqual(restricted.entries, []);
+  for (const id of [3, 4, 5, 7, 8]) {
+    await assert.rejects(send(id, "stock", huawei), /Access denied/);
+    await assert.rejects(
+      send(id, "request", { ...request, mode: "Draft" }),
+      /Access denied/,
+    );
+    await assert.rejects(
+      send(id, "deleteStock", { id: 1, version: 0, note: "Denied" }),
+      /Access denied/,
+    );
+    await assert.rejects(
+      send(id, "deleteRequest", { id: 1, note: "Denied" }),
+      /Access denied/,
+    );
+    await assert.rejects(
+      send(id, "user", { ...access, canStock: true }),
+      /Access denied/,
+    );
+  }
   await send(1, "user", access);
   await send(6, "login", { username: "user6", password });
   await assert.rejects(send(6, "stock", huawei));

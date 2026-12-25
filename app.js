@@ -834,7 +834,7 @@ function render() {
     "Daily Work",
     "Reports",
     "Our Team",
-    "Workflow Overview",
+    admin && "Workflow Overview",
     admin && "Administration",
     "My Profile",
   ].filter(Boolean);
@@ -880,6 +880,7 @@ function render() {
   ];
   const add = (t, a) => btn("+ " + t, a, "", "primary");
   let html = "";
+  if (!nav.includes(page)) page = "Dashboard";
   switch (page) {
     case "Dashboard":
       html =
@@ -1164,17 +1165,7 @@ function render() {
         );
       break;
     case "Workflow Overview":
-      html = [
-        "Admin · Activate staff and assign a station, supervisor and schedule.",
-        "Admin or Network Engineer · Submit equipment lines and supporting documents.",
-        "Manager → GM → Procurement · Final approval reserves matching stock.",
-        "Procurement · Final approval generates a Gate Pass for each equipment line.",
-        "NMSS · Verify the equipment type, model and serials to dispatch, receive and print the challan.",
-        "NMSS · Print three challan copies and upload the signed copy. Stock stays unchanged.",
-        "All staff · Record work and review logged hours in Reports.",
-      ]
-        .map((s, i) => box("0" + (i + 1), s))
-        .join("");
+      html = data.workflow.map((s, i) => box("0" + (i + 1), s)).join("");
       break;
     case "Reports":
       html = reports(store);
@@ -1337,7 +1328,7 @@ function openForm(a, id) {
         (x.id === 1 || x.canRequest ? "checked" : "") +
         '> Create and revise requisitions</label><label><input type="checkbox" name="canStock" ' +
         (x.id === 1 || x.canStock ? "checked" : "") +
-        "> Add stock entries</label><small>Stock entry includes viewing inventory. Only admins can correct stock entries.</small></fieldset>" +
+        "> Add stock entries</label><small>Only admins can edit, transfer or delete stock. NMSS receives devices and submits signed challans.</small></fieldset>" +
         (x.requestedStation
           ? "<p>Requested station: " + esc(x.requestedStation) + "</p>"
           : "") +
@@ -1757,6 +1748,20 @@ function openForm(a, id) {
   } else modal.append(footer);
   modal.showModal();
   loadSignatures(modal).catch((err) => alert(err.message));
+  if (a === "user") {
+    const role = modal.querySelector('[name="role"]');
+    const syncPermissions = () => {
+      const fixed = x.id === 1 || role.value === "NMSS";
+      for (const input of modal.querySelectorAll(".permissions input")) {
+        input.disabled = fixed;
+        input.checked = fixed
+          ? x.id === 1 && role.value === "Admin"
+          : role.value === x.role && x[input.name] === true;
+      }
+    };
+    role.onchange = syncPermissions;
+    syncPermissions();
+  }
   if (a === "transfer") {
     const entry = data.entries.find((y) => y.id === id);
     const picks = [...modal.querySelectorAll('[name="selected"]')];

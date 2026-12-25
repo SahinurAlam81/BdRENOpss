@@ -167,8 +167,8 @@ function api(s, b, key, res) {
     has = (...r) => admin || r.includes(u.role),
     store = has("Store Officer"),
     nm = u.role === "NMSS",
-    canRequest = (admin && u.id === 1) || u.canRequest === true,
-    canStock = (admin && u.id === 1) || u.canStock === true,
+    canRequest = (admin && u.id === 1) || (!nm && u.canRequest === true),
+    canStock = (admin && u.id === 1) || (!nm && u.canStock === true),
     inventory = store || canStock,
     all = has("Manager", "GM", "Procurement", "Store Officer");
   const stages = ["Manager", "GM", "Procurement"];
@@ -318,6 +318,17 @@ function api(s, b, key, res) {
   if (a === "view" || a === "file") {
     const data = {
       me: { ...clean(u), signature: u.signature, canRequest, canStock },
+      workflow: admin
+        ? [
+            "Admin · Activate staff and assign a station, supervisor and schedule.",
+            "Authorized staff · Submit equipment lines and supporting documents. Stock entry requires a separate permission.",
+            "Manager → GM → Procurement · Final approval reserves matching stock.",
+            "Procurement · Final approval generates a Gate Pass for each equipment line.",
+            "NMSS · Verify the equipment type, model and serials to dispatch, receive and print the challan.",
+            "NMSS · Print three challan copies and upload the signed copy. Stock stays unchanged.",
+            "All staff · Record work and review logged hours in Reports.",
+          ]
+        : undefined,
       team: directory(s.users),
       approvers: s.users
         .filter((x) => eligible(x, x.role, null))
@@ -516,8 +527,9 @@ function api(s, b, key, res) {
         .sort((a, b) => b.date.localeCompare(a.date));
       Object.assign(x, {
         role: b.role,
-        canRequest: b.canRequest === true,
-        canStock: b.canStock === true,
+        canRequest:
+          b.role !== "NMSS" && b.canRequest === true,
+        canStock: b.role !== "NMSS" && b.canStock === true,
         station: b.station,
         supervisor: Number(b.supervisor),
         active: b.status === "Active",
