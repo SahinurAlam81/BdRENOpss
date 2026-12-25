@@ -613,3 +613,68 @@ button:disabled {
   background: white;
   border-radius: 8px;
 }
+.signature {
+  display: block;
+  width: 140px;
+  max-width: 100%;
+  height: 56px;
+  object-fit: contain;
+  object-position: left center;
+}
+.signField,
+.reqSheet {
+  border: 1px solid #d4dfea;
+  padding: 15px;
+  border-radius: 12px;
+  margin: 14px 0;
+  overflow: auto;
+}
+.signField label {
+  margin: 6px 0;
+}
+dialog:has(.reqSheet) {
+  width: min(860px, 96vw);
+}
+.reqSheet .brand {
+  justify-content: center;
+}
+.reqSheet h2 {
+  text-align: center;
+}
+.reqSheet p {
+  white-space: pre-line;
+  margin: 14px 0;
+}
+.signers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.signers > div {
+  border-top: 1px solid #adbed1;
+  padding: 10px 0;
+  break-inside: avoid;
+}
+.received {
+  font-weight: 700;
+  margin: 35px 0;
+  color: #112948;
+}
+@media print {
+  .reqSheet {
+    border: none;
+    overflow: visible;
+    padding: 0;
+  }
+  .signers {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  article footer {
+    break-inside: avoid;
+    align-items: flex-end;
+    margin-top: 36px;
+  }
+  .signature {
+    height: 46px;
+  }
+}

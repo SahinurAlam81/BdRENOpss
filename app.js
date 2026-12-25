@@ -33,6 +33,7 @@ const roles = [
 ];
 const title = (k) =>
   ({
+    receivedBy: "Received By",
     serial: "Serial Number",
     entryDate: "Entry date",
     assignedTo: "Assigned to",
@@ -310,15 +311,19 @@ const requestRows = () =>
 const deliveries = () =>
   data.deliveries.map((x) => ({
     ...x,
+    receivedBy: [
+      ...new Set(
+        data.challans.filter((y) => y.delivery === x.id).map((y) => y.actor),
+      ),
+    ].join(", "),
     pending: x.qty - x.received,
     status:
-      x.qty === x.received
-        ? "Dispatched & received"
-        : "Awaiting NMSS verification",
+      x.qty === x.received ? "Dispatched & received" : "Awaiting NMSS receipt",
   }));
 const challans = () =>
   data.challans.map((x) => ({
     ...x,
+    receivedBy: x.actor,
     status: x.signed ? "Challan Received" : "Signed Challan Pending",
   }));
 const work = () =>
@@ -410,8 +415,192 @@ const needsAssignment = (x) =>
       "Pending " + p.role === x.status &&
       p.id !== x.owner,
   );
+function signatureImage(id) {
+  return id
+    ? '<img class="signature" alt="Signature" data-signature="' + esc(id) + '">'
+    : "<small>Signature not recorded</small>";
+}
+function signatureField() {
+  return (
+    '<div class="signField">' +
+    (u.signature ? signatureImage(u.signature) : "") +
+    "<label>" +
+    (u.signature
+      ? "Replace saved signature (optional)"
+      : "Signature · required to submit") +
+    '<input type="file" name="signature" accept="image/jpeg,image/png"></label><small>JPG or PNG, 1 MB maximum. Your saved signature is applied to the documents you submit.</small></div>'
+  );
+}
+async function loadSignatures(root) {
+  const cache = new Map();
+  await Promise.all(
+    [...root.querySelectorAll("[data-signature]")].map(async (img) => {
+      const id = img.dataset.signature;
+      if (!cache.has(id)) cache.set(id, api({ action: "file", id }));
+      const url = URL.createObjectURL(await cache.get(id));
+      try {
+        img.src = url;
+        await img.decode();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }),
+  );
+}
+async function printDocument() {
+  await loadSignatures(paper);
+  await Promise.all(
+    [...paper.querySelectorAll("img")].map((img) => img.decode()),
+  );
+  window.print();
+}
+function requisitionSheet(r) {
+  const people = [
+    { actor: r.actor, role: r.designation, at: r.at, signature: r.signature },
+    ...r.decisions.filter((v) => v.decision === "Approve"),
+  ];
+  return (
+    '<div class="reqSheet">' +
+    brand +
+    "<h2>Equipment Requisition</h2><header><strong>RQ-" +
+    r.id +
+    "</strong>" +
+    date(r.at) +
+    "</header><p>From (BdREN): " +
+    esc(r.from) +
+    "<br>To: " +
+    esc(r.station) +
+    "</p><p><strong>Purpose</strong><br>" +
+    esc(r.purpose) +
+    "</p>" +
+    table(r.lines, ["type", "brand", "model", "qty", "serials"]) +
+    "<p>Remarks: " +
+    esc(r.note || "—") +
+    '</p><div class="signers">' +
+    people
+      .map(
+        (person, i) =>
+          "<div><strong>" +
+          esc(i ? person.role : "Requested by") +
+          "</strong>" +
+          signatureImage(person.signature) +
+          esc(person.actor) +
+          "<small>" +
+          esc(i ? "Approved" : person.role) +
+          " · " +
+          date(person.at) +
+          "</small></div>",
+      )
+      .join("") +
+    "</div></div>"
+  );
+}
+function eventsFor(r, passes, docs) {
+  return [
+    ...r.decisions.map((x) => ({
+      ...x,
+      description: x.decision + (x.forwardedTo ? " → " + x.forwardedTo : ""),
+    })),
+    ...passes.flatMap((x) =>
+      x.issues.map((y) => ({ ...y, description: "Issue: " + y.note })),
+    ),
+    ...docs.flatMap((x) => [
+      { ...x, description: "Received " + x.qty + " · CH-" + x.id },
+      ...(x.upload
+        ? [{ ...x.upload, description: "Signed CH-" + x.id + " submitted" }]
+        : []),
+    ]),
+  ].sort((a, b) => b.at.localeCompare(a.at));
+}
+function deliveryHistory(r) {
+  const docs = challans().filter((y) => y.req === r.id);
+  const passes = deliveries().filter((y) => y.req === r.id);
+  return box(
+    "Activity",
+    table(eventsFor(r, passes, docs), ["at", "actor", "description"]) +
+      docs
+        .map(
+          (x) =>
+            linkFile(x.devicePicture, "Device picture CH-" + x.id) +
+            linkFile(x.signed, "Signed CH-" + x.id),
+        )
+        .join(""),
+  );
+}
+function dashboardProgress(r, d, c) {
+  const open = c.filter((x) => !x.signed);
+  if (u.role === "NMSS")
+    return (
+      (open.length
+        ? box(
+            "Submit signed challan",
+            open
+              .map(
+                (x) =>
+                  "<p>CH-" +
+                  x.id +
+                  " · " +
+                  esc(modelLabel(x.model)) +
+                  " " +
+                  challanActs(x) +
+                  "</p>",
+              )
+              .join(""),
+          )
+        : "") +
+      box(
+        "Deliveries",
+        table(
+          d.slice().reverse(),
+          ["model", "qty", "received", "pending", "receivedBy", "status"],
+          deliveryActs,
+        ),
+      )
+    );
+  const rows = r
+    .map((x) => {
+      const docs = c.filter((y) => y.req === x.id),
+        passes = d.filter((y) => y.req === x.id);
+      const event = eventsFor(x, passes, docs)[0];
+      return {
+        ...x,
+        latest: event?.at || x.at,
+        route: [x.from, x.station].join(" → "),
+        assignedTo:
+          x.assignedTo ||
+          (passes.some((y) => y.pending) || docs.some((y) => !y.signed)
+            ? "NMSS · " + x.station
+            : ["Draft", "Returned"].includes(x.status)
+              ? x.actor
+              : "—"),
+        progress: event
+          ? time(event.at) + " · " + event.actor + " · " + event.description
+          : x.status,
+        receivedBy: [...new Set(docs.map((y) => y.actor))].join(", ") || "—",
+      };
+    })
+    .sort((a, b) => b.latest.localeCompare(a.latest));
+  return box(
+    "Requisition progress",
+    "<small>Latest action per request · Refreshes every 30 seconds</small>" +
+      table(
+        rows,
+        [
+          "reference",
+          "route",
+          "status",
+          "assignedTo",
+          "progress",
+          "receivedBy",
+        ],
+        reqActs,
+      ),
+  );
+}
+
 const reqActs = (x) =>
   btn("Details", "info", x.id) +
+  btn("Requisition form", "reqPrint", x.id) +
   documentsFor(x) +
   (u.canRequest &&
   x.owner === u.id &&
@@ -432,19 +621,21 @@ const reqActs = (x) =>
     .map((d) => btn("Gate Pass GP-" + d.id, "gate", d.id))
     .join("");
 const deliveryActs = (x) =>
-  btn("Gate Pass", "gate", x.id) +
-  btn("RQ-" + x.req, "info", x.req) +
+  (u.role === "NMSS"
+    ? ""
+    : btn("Gate Pass", "gate", x.id) + btn("RQ-" + x.req, "info", x.req)) +
   btn("Issues (" + x.issues.length + ")", "issues", x.id) +
   (u.role === "NMSS"
     ? btn("Report issue", "issue", x.id) +
-      (x.pending ? btn("Verify & dispatch", "receive", x.id) : "")
+      (x.pending ? btn("Receive", "receive", x.id) : "")
     : "");
 const challanActs = (x) =>
   btn("Print / PDF", "print", x.id) +
-  btn("RQ-" + x.req, "info", x.req) +
+  (u.role === "NMSS" ? "" : btn("RQ-" + x.req, "info", x.req)) +
+  linkFile(x.devicePicture, "Device picture") +
   linkFile(x.signed, "Signed copy") +
   (!x.signed && u.role === "NMSS"
-    ? btn("Submit signed copy", "sign", x.id)
+    ? btn("Submit signed challan", "sign", x.id, "primary")
     : "");
 async function refresh() {
   data = await api({ action: "view" });
@@ -626,6 +817,7 @@ function typeBalances() {
 function render() {
   if (!u) {
     paper.innerHTML = "";
+    modal.innerHTML = "";
     return login();
   }
   const admin = u.role === "Admin",
@@ -635,7 +827,7 @@ function render() {
   const nav = [
     "Dashboard",
     store && "Store Inventory",
-    "Requisitions",
+    u.role !== "NMSS" && "Requisitions",
     (review || admin) && "Approvals",
     "Deliveries",
     "Challans",
@@ -667,7 +859,7 @@ function render() {
       ? [["Pending approvals", pending.length, "Approvals"]]
       : []),
     [
-      "NMSS verification",
+      "Pending NMSS receipt",
       d.filter((x) => x.pending).length,
       "Deliveries",
       "pending",
@@ -708,102 +900,7 @@ function render() {
           )
           .join("") +
         "</div>" +
-        box(
-          "Requisition progress",
-          "<small>Updated " +
-            esc(time()) +
-            " · Refreshes every 30 seconds</small>" +
-            table(
-              [...r].reverse().map((x) => {
-                const passes = d.filter((y) => y.req === x.id),
-                  docs = c.filter((y) => y.req === x.id);
-                return {
-                  ...x,
-                  assignedTo:
-                    x.assignedTo ||
-                    (passes.some((y) => y.pending) ||
-                    docs.some((y) => !y.signed)
-                      ? "NMSS · " + x.station
-                      : ["Draft", "Returned"].includes(x.status)
-                        ? x.actor
-                        : "—"),
-                  route: [x.from, x.station].filter(Boolean).join(" → "),
-                  progress: x.decisions
-                    .map(
-                      (v) =>
-                        time(v.at) +
-                        " · " +
-                        v.actor +
-                        " · " +
-                        v.decision +
-                        (v.forwardedTo ? " → " + v.forwardedTo : ""),
-                    )
-                    .join("\n"),
-                  verification: passes
-                    .map(
-                      (y) =>
-                        "GP-" +
-                        y.id +
-                        " · " +
-                        modelLabel(y.model) +
-                        " · " +
-                        y.received +
-                        "/" +
-                        y.qty +
-                        " verified" +
-                        (y.issues.length
-                          ? " · " + y.issues.length + " issues"
-                          : ""),
-                    )
-                    .join("\n"),
-                  challans: docs
-                    .map(
-                      (y) =>
-                        "CH-" +
-                        y.id +
-                        " · " +
-                        y.actor +
-                        " · " +
-                        time(y.at) +
-                        " · " +
-                        y.status +
-                        (y.upload
-                          ? " · " + y.upload.actor + " · " + time(y.upload.at)
-                          : ""),
-                    )
-                    .join("\n"),
-                };
-              }),
-              [
-                "reference",
-                "route",
-                "status",
-                "assignedTo",
-                "progress",
-                "verification",
-                "challans",
-              ],
-              (x) =>
-                reqActs(x) +
-                d
-                  .filter(
-                    (y) => y.req === x.id && y.pending && u.role === "NMSS",
-                  )
-                  .map((y) => btn("Verify GP-" + y.id, "receive", y.id))
-                  .join("") +
-                c
-                  .filter((y) => y.req === x.id)
-                  .map(
-                    (y) =>
-                      btn("Print CH-" + y.id, "print", y.id) +
-                      linkFile(y.signed, "Signed CH-" + y.id) +
-                      (!y.signed && u.role === "NMSS"
-                        ? btn("Upload CH-" + y.id, "sign", y.id)
-                        : ""),
-                  )
-                  .join(""),
-            ),
-        ) +
+        dashboardProgress(r, d, c) +
         box(
           "Recent work",
           add("Log work", "work") +
@@ -899,7 +996,7 @@ function render() {
       break;
     case "Deliveries":
       html = box(
-        "Gate passes and NMSS verification",
+        u.role === "NMSS" ? "Incoming equipment" : "Gate passes and receipts",
         table(
           filters.pending ? d.filter((x) => x.pending) : d,
           [
@@ -909,6 +1006,7 @@ function render() {
             "model",
             "qty",
             "received",
+            "receivedBy",
             "pending",
             "status",
           ],
@@ -923,7 +1021,16 @@ function render() {
           c.filter((x) =>
             filters.pending ? !x.signed : filters.done ? x.signed : true,
           ),
-          ["id", "at", "station", "model", "qty", "serials", "status"],
+          [
+            "id",
+            "at",
+            "station",
+            "model",
+            "qty",
+            "serials",
+            "receivedBy",
+            "status",
+          ],
           challanActs,
         ),
       );
@@ -992,7 +1099,8 @@ function render() {
             ["username", "designation", "phone", "email", "station", "role"],
           ) +
           table(u.schedule, ["date", "start", "end", "off"]) +
-          btn("Update profile", "profile"),
+          btn("Update profile", "profile") +
+          (u.signature ? linkFile(u.signature, "View my signature") : ""),
       );
       break;
     case "Administration":
@@ -1265,6 +1373,7 @@ function openForm(a, id) {
       h =
         f("phone", "tel", u.phone) +
         upload(true) +
+        signatureField() +
         ["current", "password", "confirm"]
           .map((k) => f(k, "password", "", true))
           .join("");
@@ -1433,6 +1542,7 @@ function openForm(a, id) {
         btn("Add equipment line", "line") +
         f("purpose", "area", r.purpose) +
         f("note", "area", r.note, true) +
+        signatureField() +
         documentsFor(r) +
         '<label>University emails, request letters and supporting files<input type="file" name="docs" multiple accept=".pdf,.jpg,.jpeg,.png"></label><small>PDF, JPG or PNG · up to 10 files, 5 MB total per save. Existing attachments are retained.</small>';
       break;
@@ -1443,19 +1553,11 @@ function openForm(a, id) {
         approverField(r.status, r.owner);
       break;
     case "review":
+      label = "Submit";
       h =
-        esc(
-          "From (BdREN): " +
-            (r.from || "Store") +
-            " → " +
-            r.station +
-            " · " +
-            r.purpose,
-        ) +
-        table(r.lines, ["model", "brand", "type", "serials", "qty"]) +
-        "<p>" +
-        esc(r.actor + " · " + (r.note || "")) +
-        "</p>" +
+        requisitionSheet(r) +
+        btn("Print requisition / PDF", "reqPrint", r.id) +
+        signatureField() +
         documentsFor(r) +
         f("decision", ["Approve", "Return", "Reject"]) +
         '<div id="nextReviewer">' +
@@ -1483,7 +1585,7 @@ function openForm(a, id) {
     case "receive": {
       h =
         esc(
-          "GP-" +
+          "Delivery " +
             d.id +
             " · " +
             d.station +
@@ -1510,7 +1612,7 @@ function openForm(a, id) {
               "Equipment model",
             )
           : "") +
-        '<label>Upload serials from CSV or TXT (optional)<input type="file" id="serialUpload" accept=".csv,.txt"></label>' +
+        '<label>Device Picture · device or box (JPG/PNG up to 5 MB)<input required type="file" name="file" accept="image/png,image/jpeg"></label>' +
         f(
           "serials",
           "area",
@@ -1520,14 +1622,18 @@ function openForm(a, id) {
         ) +
         '<output id="matchStatus" aria-live="polite"></output>' +
         note;
-      label = "Verify, dispatch & print challan";
+      label = "Receive & print challan";
       break;
     }
     case "issue":
       h = f("note", "area", "", false, "Describe mismatch or damage");
       break;
     case "sign":
-      h = upload(false, true);
+      h =
+        "<p>Upload the university-signed copy for CH-" +
+        id +
+        ".</p>" +
+        upload(false, true);
       label = "Submit signed challan";
       break;
     case "work":
@@ -1565,13 +1671,14 @@ function openForm(a, id) {
         request: id ? "Revise RQ-" + id : "Create Requisition",
         info: "Requisition history",
         workInfo: "Task history",
-        sign: "Signed challan",
+        sign: "Submit signed challan",
         user: x.name,
       }[a] || title(a),
     ) +
     "</h2>" +
     (a === "info"
-      ? [r, ...[...r.history].reverse()]
+      ? deliveryHistory(r) +
+        [r, ...[...r.history].reverse()]
           .map((v, i) =>
             box(
               "RQ-" +
@@ -1649,6 +1756,7 @@ function openForm(a, id) {
     footer.append(submit);
   } else modal.append(footer);
   modal.showModal();
+  loadSignatures(modal).catch((err) => alert(err.message));
   if (a === "transfer") {
     const entry = data.entries.find((y) => y.id === id);
     const picks = [...modal.querySelectorAll('[name="selected"]')];
@@ -1712,7 +1820,7 @@ function openForm(a, id) {
         .split(/[\s,;]+/)
         .filter(Boolean);
       const bad = values.filter(
-        (z) => used.has(z) || (d.serials.length && !d.serials.includes(z)),
+        (z) => used.has(z) || (d.serials?.length && !d.serials.includes(z)),
       );
       const mismatch =
         d.gate &&
@@ -1736,20 +1844,16 @@ function openForm(a, id) {
     };
     input.oninput = checkMatch;
     input.form.onchange = checkMatch;
-    $("#serialUpload").onchange = async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      if (file.size > 1048576) {
-        alert("Choose a serial list under 1 MB");
-        return;
-      }
-      input.value = (await file.text()).replaceAll('"', "");
-      checkMatch();
-    };
   }
   if (a === "request") updateLines();
 }
-function documentPrint(a, id) {
+async function documentPrint(a, id) {
+  if (a === "reqPrint") {
+    const request = data.requests.find((y) => y.id === id);
+    if (!request) return;
+    paper.innerHTML = requisitionSheet(request);
+    return printDocument();
+  }
   const gate = a === "gate",
     x = (gate ? deliveries() : challans()).find((x) => x.id === id),
     m = data.models.find((y) => y.model === x.model);
@@ -1780,16 +1884,22 @@ function documentPrint(a, id) {
           [{ ...x, ...m }],
           ["type", "brand", "model", "qty", "serials", "note"],
         ) +
-        '<footer class="row"><div>________________________<br>Authorized Signature<br>Name: ' +
+        '<footer class="row"><div>' +
+        signatureImage(x.signature) +
+        "________________________<br>Authorized Signature<br>Name: " +
         esc(gate ? x.actor : x.engineer) +
         "<br>Designation: " +
         esc(gate ? x.role : x.designation) +
         "<br>Cell: " +
         esc(x.phone) +
-        "</div><div>________________________<br>Customer/Client Signature<br>Name:<br>Designation:<br>Cell:</div></footer></div>",
+        "</div><div>________________________<br>Customer/Client Signature<br>Name:<br>Designation:<br>Cell:</div></footer>" +
+        (gate
+          ? ""
+          : "<p class=received>Received By: " + esc(x.actor) + "</p>") +
+        "</div>",
     )
     .join("");
-  print();
+  return printDocument();
 }
 function totals(rows) {
   let last = {},
@@ -1822,7 +1932,7 @@ function reports(store) {
     "University distribution",
     "Equipment distribution",
     "Serial history",
-    "Requisition progress",
+    ...(u.role === "NMSS" ? ["Delivery progress"] : ["Requisition progress"]),
     "Outstanding receipts",
     "Outstanding challans",
     ...(store ? ["Stock position"] : []),
@@ -1854,7 +1964,7 @@ function reports(store) {
     act = challanActs;
     basis = "Receipt date";
   }
-  if (i === 4) {
+  if (i === 4 && u.role !== "NMSS") {
     rows = requestRows();
     cols = ["reference", "actor", "station", "items", "status", "at"];
     act = reqActs;
@@ -2204,9 +2314,10 @@ document.onclick = async (e) => {
         link.click();
         return;
       }
+      case "reqPrint":
       case "gate":
       case "print":
-        return documentPrint(a, +id);
+        return await documentPrint(a, +id);
       case "pdf":
       case "excel":
         return exportReport(a);
@@ -2293,6 +2404,29 @@ document.onsubmit = async (e) => {
       }));
       if (!b.lines.length) throw Error("Add an equipment line");
     }
+    for (const image of [b.signature, action === "receive" ? b.file : null]) {
+      if (!image?.size) continue;
+      if (image.size > (image === b.signature ? 1 : 5) * 1048576)
+        throw Error(
+          image === b.signature
+            ? "Signature exceeds 1 MB"
+            : "Device picture exceeds 5 MB",
+        );
+      try {
+        (await createImageBitmap(image)).close();
+      } catch {
+        throw Error("Choose a readable JPG or PNG image.");
+      }
+    }
+    if (b.signature?.size) {
+      const image = b.signature;
+      b.signature = await new Promise((ok, no) => {
+        const reader = new FileReader();
+        reader.onload = () => ok(reader.result.split(",")[1]);
+        reader.onerror = no;
+        reader.readAsDataURL(image);
+      });
+    } else delete b.signature;
     if (b.file?.size) {
       if (b.file.size > 5242880) throw Error("File exceeds 5 MB");
       b.file = await new Promise((ok, no) => {
@@ -2328,7 +2462,12 @@ document.onsubmit = async (e) => {
     auth = "login";
     modal.close();
     await refresh();
-    if (out.challan) documentPrint("print", out.challan);
+    if (out.challan) {
+      page = "Challans";
+      filters = { pending: true };
+      render();
+      await documentPrint("print", out.challan);
+    }
   } catch (err) {
     alert(err.message);
   } finally {

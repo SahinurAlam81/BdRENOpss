@@ -75,7 +75,7 @@ function api(s, b, key, res) {
       }),
     );
   }
-  function file(photo = false, payload = b.file) {
+  function file(photo = false, payload = b.file, imageOnly = false) {
     if (!payload) return "";
     const data = Buffer.from(payload, "base64"),
       h = data.subarray(0, 8).toString("hex");
@@ -84,12 +84,16 @@ function api(s, b, key, res) {
         ? "image/png"
         : h.startsWith("ffd8ff")
           ? "image/jpeg"
-          : !photo && h.startsWith("255044462d")
+          : !photo && !imageOnly && h.startsWith("255044462d")
             ? "application/pdf"
             : "";
     check(
       type && data.length <= (photo ? 1 : 5) * 1048576,
-      photo ? "JPG or PNG up to 1 MB" : "JPG, PNG or PDF up to 5 MB",
+      photo
+        ? "JPG or PNG up to 1 MB"
+        : imageOnly
+          ? "Device picture must be JPG or PNG up to 5 MB"
+          : "JPG, PNG or PDF up to 5 MB",
     );
     const k = token();
     db.prepare("insert into files values(?,?,?)").run(k, data, type);
@@ -188,7 +192,15 @@ function api(s, b, key, res) {
     all || (nm ? x.station === u.station : x.owner === u.id);
   const mine = (x) =>
     admin || x.owner === u.id || user(x.owner)?.supervisor === u.id;
-  const clean = ({ hash, ...rest }) => rest;
+  const clean = ({ hash, signature, ...rest }) => rest;
+  function signature() {
+    if (b.signature) u.signature = file(true, b.signature);
+    check(
+      u.signature,
+      "Upload your signature (JPG or PNG, up to 1 MB) before submitting.",
+    );
+    return u.signature;
+  }
   const holds = s.requests.filter((q) => q.reserved).flatMap((q) => q.lines);
   const locked = new Set(holds.flatMap((l) => l.serials || []));
   const allocated = new Set(s.challans.flatMap((c) => c.serials));
@@ -305,7 +317,7 @@ function api(s, b, key, res) {
   }
   if (a === "view" || a === "file") {
     const data = {
-      me: { ...clean(u), canRequest, canStock },
+      me: { ...clean(u), signature: u.signature, canRequest, canStock },
       team: directory(s.users),
       approvers: s.users
         .filter((x) => eligible(x, x.role, null))
@@ -363,8 +375,25 @@ function api(s, b, key, res) {
             }))
             .filter((entry) => !entry.deleted)
         : [],
-      requests: s.requests.filter((q) => !q.deleted && visible(q)),
-      deliveries: s.deliveries.filter(visible),
+      requests: nm ? [] : s.requests.filter((q) => !q.deleted && visible(q)),
+      deliveries: s.deliveries
+        .filter(visible)
+        .map((d) =>
+          nm
+            ? {
+                id: d.id,
+                req: d.req,
+                station: d.station,
+                model: d.model,
+                type: d.type,
+                qty: d.qty,
+                received: d.received,
+                issues: d.issues,
+                gate: d.gate,
+                at: d.at,
+              }
+            : d,
+        ),
       challans: s.challans.filter(visible),
       work: s.work.filter(mine),
       audit: admin ? s.audit : [],
@@ -375,7 +404,11 @@ function api(s, b, key, res) {
           x &&
           typeof x === "object" &&
           Object.entries(x).some(([k, v]) =>
-            ["file", "photo", "signed"].includes(k) ? v === id : allowed(v),
+            ["file", "photo", "signed", "signature", "devicePicture"].includes(
+              k,
+            )
+              ? v === id
+              : allowed(v),
           )
         );
       }
@@ -435,6 +468,7 @@ function api(s, b, key, res) {
     case "profile":
       u.phone = fields("phone").phone;
       u.photo = file(true) || u.photo;
+      if (b.signature) signature();
       if (b.password) {
         check(
           password(b.current, u.hash.slice(0, 64)) === u.hash &&
@@ -804,6 +838,7 @@ function api(s, b, key, res) {
       };
       if (row.status === "Manager") {
         assign(row, "Manager");
+        row.signature = signature();
         row.decisions.push({
           ...stamp,
           decision: "Submit",
@@ -843,6 +878,12 @@ function api(s, b, key, res) {
           (note.trim() || b.decision === "Approve"),
         "Enter a decision reason",
       );
+      signature();
+      if (b.decision === "Approve")
+        check(
+          r.signature,
+          "Return this unsigned requisition to the requester for a signature.",
+        );
       if (u.role === "Procurement" && b.decision === "Approve") {
         check(
           dest(r.station),
@@ -891,6 +932,8 @@ function api(s, b, key, res) {
           s.deliveries.push({
             ...stamp,
             id: line.gateId,
+            signature: u.signature,
+            phone: u.phone,
             req: r.id,
             from: r.from,
             owner: r.owner,
@@ -926,6 +969,7 @@ function api(s, b, key, res) {
         ...stamp,
         note,
         decision: b.decision,
+        signature: u.signature,
         forwardedTo: r.assignedTo,
         recipient: r.approver,
       });
@@ -984,6 +1028,8 @@ function api(s, b, key, res) {
           "Check serials at " + d.from,
         );
       }
+      check(b.file, "Attach a device or box picture");
+      const devicePicture = file(false, b.file, true);
       d.received += qty;
       const q = req(d.req);
       if (d.gate) {
@@ -1008,6 +1054,8 @@ function api(s, b, key, res) {
         note,
         owner: d.owner,
         engineer: q.actor,
+        signature: q.signature,
+        devicePicture,
         designation: q.designation,
         phone: q.phone,
       });
@@ -1128,7 +1176,7 @@ createServer(async (req, res) => {
     req.setEncoding("utf8");
     for await (const chunk of req) {
       body += chunk;
-      check(body.length < 7500000, "File too large");
+      check(body.length < 9000000, "File too large");
     }
     const b = JSON.parse(body);
     if (["login", "register", "forgot"].includes(b.action)) {

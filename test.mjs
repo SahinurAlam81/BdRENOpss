@@ -30,6 +30,9 @@ try {
   await new Promise((ok) => setTimeout(ok, 450));
   await send(1, "login", { username: "admin", password });
 
+  const fixture =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=";
+  await send(1, "profile", { phone: "0100", signature: fixture });
   const date = "2026-01-01",
     model = "AP";
 
@@ -76,6 +79,7 @@ try {
     if (role === "Manager")
       assert.ok((await send(2, "view")).approvers.some((x) => x.id === id));
     await send(id, "login", { username, password });
+    if (id >= 9) await send(id, "profile", { phone: "01", signature: fixture });
   }
   await assert.rejects(
     send(2, "stock", {
@@ -131,7 +135,18 @@ try {
     (await send(1, "view")).entries[0].history[0].before.serials.length,
     0,
   );
+  await assert.rejects(
+    send(2, "request", {
+      from: "A",
+      station: "Campus",
+      purpose: "Test",
+      approver: 3,
+      lines: [{ model, qty: 1, serials: "A" }],
+    }),
+    /signature/,
+  );
   await send(2, "request", {
+    signature: fixture,
     from: "A",
     approver: 3,
     station: "Campus",
@@ -149,7 +164,16 @@ try {
     await assert.rejects(
       send(n + 6, "review", { id: 1, decision: "Approve", approver: n + 1 }),
     );
-    await send(n, "review", { id: 1, decision: "Approve", approver: n + 1 });
+    await assert.rejects(
+      send(n, "review", { id: 1, decision: "Approve", approver: n + 1 }),
+      /signature/,
+    );
+    await send(n, "review", {
+      signature: fixture,
+      id: 1,
+      decision: "Approve",
+      approver: n + 1,
+    });
   }
   assert.equal((await send(6, "view")).stock[0].available, 7);
   await assert.rejects(
@@ -160,11 +184,26 @@ try {
     /reserved or received/,
   );
   await assert.rejects(send(6, "dispatch", { id: 1, model, qty: 3 }));
-  const gate = (await send(7, "view")).deliveries[0];
+  const gate = (await send(5, "view")).deliveries[0];
   assert.equal(gate.role, "Procurement");
   assert.deepEqual(gate.serials, ["A", "B", "C"]);
-  assert.equal((await send(7, "view")).requests[0].lines[0].sent, 0);
-  const device = { deviceType: "Network", deviceModel: model };
+  assert.equal((await send(1, "view")).requests[0].lines[0].sent, 0);
+  assert.ok(gate.signature);
+  const nmss = await send(7, "view");
+  assert.equal(nmss.requests.length, 0);
+  assert.equal(nmss.deliveries[0].serials, undefined);
+  assert.equal(nmss.deliveries[0].signature, undefined);
+  await assert.rejects(
+    send(7, "receive", {
+      deviceType: "Network",
+      deviceModel: model,
+      id: 1,
+      qty: 1,
+      serials: "A",
+    }),
+    /picture/,
+  );
+  const device = { file: fixture, deviceType: "Network", deviceModel: model };
   await assert.rejects(
     send(7, "receive", {
       ...device,
@@ -192,6 +231,9 @@ try {
   await assert.rejects(send(8, "receive", receipt));
   await Promise.all([send(7, "receive", receipt), send(7, "receive", receipt)]);
   await verify(8, 1);
+  const challan = (await send(7, "view")).challans[0];
+  assert.ok(challan.devicePicture && challan.signature);
+  assert.equal(challan.actor, "user7");
   await assert.rejects(
     send(7, "receive", { ...device, id: 1, qty: 1, serials: "A" }),
   );
