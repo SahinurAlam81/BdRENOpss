@@ -350,6 +350,7 @@ try {
   await send(7, "finishWork", { id: activeTask.id, end: "2000-01-01T00:00" });
   const finished = (await send(7, "view")).work.at(-1);
   assert.equal(finished.status, "Completed");
+  assert.equal(finished.finishedAt, finished.at);
   assert.equal(finished.history.at(-1).status, "Ongoing");
   assert.equal(
     finished.end,

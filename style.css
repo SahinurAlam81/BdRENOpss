@@ -761,3 +761,10 @@ dialog:has(.reqSheet) {
   align-items: center;
   gap: 6px;
 }
+.runningDuration {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  white-space: nowrap;
+  color: #087967;
+}

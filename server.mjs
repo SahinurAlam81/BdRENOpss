@@ -1197,6 +1197,7 @@ function api(s, b, key, res) {
         ...task,
         ...stamp,
         status: "Completed",
+        finishedAt: stamp.at,
         end,
         history: [...task.history, { ...task, history: undefined }],
       };
@@ -1277,6 +1278,10 @@ function api(s, b, key, res) {
       s.work[n - 1] = {
         ...stamp,
         ...f,
+        finishedAt:
+          old?.start === f.start && old.end === f.end
+            ? old.finishedAt
+            : undefined,
         date,
         schedule,
         warning,

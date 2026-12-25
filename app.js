@@ -419,28 +419,53 @@ function readClock(key, disabled) {
   const h = (Number(hour.value) % 12) + (period.value === "PM" ? 12 : 0);
   return day.value + "T" + String(h).padStart(2, "0") + ":" + minute.value;
 }
-function durationText(minutes) {
+function durationText(ms, seconds = false) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const two = (n) => String(n).padStart(2, "0");
   return (
-    Math.floor(minutes / 60) +
+    Math.floor(total / 3600) +
     " h " +
-    String(minutes % 60).padStart(2, "0") +
-    " min"
+    two(Math.floor(total / 60) % 60) +
+    " min" +
+    (seconds ? " " + two(total % 60) + " s" : "")
   );
 }
-function workDuration(start, end) {
+const dhakaMs = (value) => Date.parse(value.replace(" ", "T") + "+06:00");
+function workDuration(start, end, finishedAt) {
   if (!end) return "—";
-  if (start === end) return "< 1 min";
+  if (start === end && !finishedAt) return "< 1 min";
   return durationText(
-    (Date.parse(end + "+06:00") - Date.parse(start + "+06:00")) / 60000,
+    (finishedAt ? Date.parse(finishedAt) : dhakaMs(end)) - dhakaMs(start),
+    !!finishedAt,
   );
 }
+function elapsed(startMs) {
+  return durationText(Date.now() - startMs, true);
+}
+function tickDurations() {
+  if (document.hidden) return;
+  for (const timer of main.querySelectorAll("[data-work-start]"))
+    timer.textContent = elapsed(Number(timer.dataset.workStart));
+}
+setInterval(tickDurations, 1000);
+document.addEventListener("visibilitychange", tickDurations);
 const work = () =>
-  data.work.map((x) => ({
-    ...x,
-    duration: workDuration(x.start, x.end),
-    start: x.start.replace("T", " "),
-    end: x.end?.replace("T", " ") || "Continue",
-  }));
+  data.work
+    .map((x) => ({
+      ...x,
+      duration:
+        x.status === "Ongoing"
+          ? elapsed(dhakaMs(x.start))
+          : workDuration(x.start, x.end, x.finishedAt),
+      start: x.start.replace("T", " "),
+      end: x.end?.replace("T", " ") || "Continue",
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.status === "Ongoing") - Number(a.status === "Ongoing") ||
+        b.start.localeCompare(a.start) ||
+        b.id - a.id,
+    );
 function setupWorkTimes(id) {
   const form = modal.querySelector('form[data-action="work"]');
   const { start, end, status } = form.elements;
@@ -520,11 +545,17 @@ const workCols = [
   "warning",
 ];
 const workCell = (x, k) =>
-  k === "status" && x.owner === u.id && x.status === "Ongoing"
-    ? '<div class="finishTask">Ongoing ' +
-      btn("Finish", "finishWork", x.id, "primary") +
-      "</div>"
-    : undefined;
+  k === "duration" && x.status === "Ongoing"
+    ? '<span class="runningDuration" data-work-start="' +
+      dhakaMs(x.start) +
+      '">' +
+      x.duration +
+      "</span>"
+    : k === "status" && x.owner === u.id && x.status === "Ongoing"
+      ? '<div class="finishTask">Ongoing ' +
+        btn("Finish", "finishWork", x.id, "primary") +
+        "</div>"
+      : undefined;
 const workActs = (x) =>
   btn("History", "workInfo", x.id) +
   linkFile(x.file) +
@@ -1129,7 +1160,7 @@ function render() {
           "Recent work",
           add("Log work", "work") +
             table(
-              w.slice(-5).reverse(),
+              w.slice(0, 5),
               ["date", "actor", "title", "duration", "status"],
               workActs,
               workCell,
@@ -1267,7 +1298,9 @@ function render() {
         box(
           "Activity log",
           table(
-            filters.today ? w.filter((x) => x.date === date()) : w,
+            filters.today
+              ? w.filter((x) => x.date === date() || x.status === "Ongoing")
+              : w,
             workCols,
             workActs,
             workCell,
@@ -2195,15 +2228,17 @@ async function documentPrint(a, id) {
 }
 function totals(rows) {
   let last = {},
-    minutes = { "Duty Time": 0, "Over Duty": 0, "Off Day": 0 };
+    milliseconds = { "Duty Time": 0, "Over Duty": 0, "Off Day": 0 };
   for (const x of [...rows].sort(
     (a, b) => a.start.localeCompare(b.start) || a.id - b.id,
   )) {
     if (x.end === "Continue") continue;
-    const end = Date.parse(x.end.replace(" ", "T") + "+06:00"),
-      start = Date.parse(x.start.replace(" ", "T") + "+06:00");
-    minutes[x.type] +=
-      Math.max(0, end - Math.max(start, last[x.owner] || 0)) / 60000;
+    const end = x.finishedAt ? Date.parse(x.finishedAt) : dhakaMs(x.end),
+      start = dhakaMs(x.start);
+    milliseconds[x.type] += Math.max(
+      0,
+      end - Math.max(start, last[x.owner] || 0),
+    );
     last[x.owner] = Math.max(end, last[x.owner] || 0);
   }
   return (
@@ -2213,8 +2248,8 @@ function totals(rows) {
       .map((k) => rows.filter((x) => x.status === k).length + " " + k)
       .join(" · ") +
     " · " +
-    Object.entries(minutes)
-      .map(([k, v]) => k + " " + durationText(v))
+    Object.entries(milliseconds)
+      .map(([k, v]) => k + " " + durationText(v, v % 60000 !== 0))
       .join(" · ")
   );
 }
@@ -2384,6 +2419,10 @@ function reports(store) {
 }
 function exportReport(a) {
   const { meta, summary, cols, rows } = exported;
+  if (cols === workCols)
+    for (const x of rows)
+      if (x.status === "Ongoing")
+        x.duration = elapsed(dhakaMs(x.start)) + " (ongoing)";
   if (a === "pdf") {
     paper.innerHTML = "<h3>" + meta + "</h3>" + summary + table(rows, cols);
     print();
