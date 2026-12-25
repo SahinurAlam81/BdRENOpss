@@ -139,6 +139,10 @@ try {
   await assert.rejects(
     send(1, "correct", { ...edit, version: 1, serials: "X B C" }),
   );
+  await assert.rejects(
+    send(1, "correct", { ...edit, version: 1, location: "New store" }),
+    /reserved or received/,
+  );
   await send(6, "dispatch", { id: 1, model, qty: 3 });
   const verify = async (balance, reserved) =>
     assert.deepEqual((await send(6, "view")).stock, [
@@ -413,6 +417,36 @@ try {
   await assert.rejects(send(2, "availability"));
   await send(2, "stock", huawei);
   assert.equal((await send(2, "view")).me.canStock, true);
+  const move = {
+    id: 5,
+    model: "Bulk",
+    qty: 1,
+    serials: "Y1",
+    location: "New store",
+    version: 0,
+    note: "Store transfer",
+  };
+  await assert.rejects(send(2, "correct", move));
+  await send(1, "correct", move);
+  const updated = await send(1, "view");
+  assert.equal(updated.entries[4].history[0].before.location, "B");
+  assert.equal(updated.entries[4].location, "New store");
+  assert.equal(
+    updated.locationStock.find((x) => x.location === "New store").available,
+    1,
+  );
+  assert.equal(
+    (await send(1, "stockSerials", { ...lookup, location: "B" })).records
+      .length,
+    0,
+  );
+  await send(1, "correct", { ...move, version: 1, location: "A" });
+  assert.equal(
+    (await send(1, "view")).locationStock.find(
+      (x) => x.location === "A" && x.model === "Bulk",
+    ).balance,
+    3,
+  );
   console.log("Workflow and directory checks passed");
 } finally {
   child.kill();

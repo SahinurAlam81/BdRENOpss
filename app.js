@@ -1023,6 +1023,15 @@ const line = (l = {}) =>
   f("qty", "number", l.qty) +
   btn("Remove", "remove") +
   "</div>";
+const locationField = (value = "") =>
+  suggest(
+    "location",
+    "Location",
+    [...new Set(data.entries.map((entry) => entry.location))].sort((a, b) =>
+      a.localeCompare(b),
+    ),
+    value,
+  );
 function openForm(a, id) {
   const r = data.requests.find((x) => x.id === id) || {},
     x = data.users.find((x) => x.id === id) || {},
@@ -1103,13 +1112,14 @@ function openForm(a, id) {
         "<p>" +
         (entry.qty < 0
           ? "Reduction amount (positive units)"
-          : "Correct the original entry. Reserved and received units are protected.") +
+          : "Changing location moves this entire entry. Reserved and received units are protected.") +
         "</p>" +
         f(
           "model",
           data.models.map((m) => [m.model, modelLabel(m.model)]),
           entry.model,
         ) +
+        locationField(entry.location) +
         f("qty", "number", Math.abs(entry.qty)) +
         (entry.qty > 0
           ? f(
@@ -1150,13 +1160,7 @@ function openForm(a, id) {
         ) +
         "</div>" +
         row(qty, f("condition", ["New", "Used-good", "Faulty"])) +
-        suggest(
-          "location",
-          "Location",
-          [...new Set(data.entries.map((entry) => entry.location))].sort(
-            (a, b) => a.localeCompare(b),
-          ),
-        ) +
+        locationField() +
         f("date", "date", date(), false, "Entry date") +
         f("serials", "area", "", true, "Serial Number (optional)") +
         '<output id="serialCount" aria-live="polite"></output>' +

@@ -201,7 +201,7 @@ function api(s, b, key, res) {
   const stock = positions();
   // Count approved quantities once, including the dispatched portion. Older
   // reservations without a source are held against every possible location.
-  function sources(exclude = 0) {
+  function sources(exclude = 0, extraLocations = []) {
     const blocked = new Set(allocated);
     const commitments = [];
     for (const q of s.requests) {
@@ -215,7 +215,9 @@ function api(s, b, key, res) {
         for (const d of s.deliveries.filter((d) => d.req === q.id))
           commitments.push(d);
     }
-    return [...new Set(s.stock.map((x) => x.location))].map((location) => {
+    return [
+      ...new Set([...s.stock.map((x) => x.location), ...extraLocations]),
+    ].map((location) => {
       const items = s.models.map(({ model }) => {
         const rows = s.stock.filter(
           (y) =>
@@ -485,13 +487,17 @@ function api(s, b, key, res) {
           (old.qty > 0 || !serials.length),
         "Check serial count",
       );
+      const location =
+        b.location === undefined ? old.location : fields("location").location;
       const other = new Set(
         s.stock.filter((y) => y !== old).flatMap((y) => y.serials),
       );
       for (const z of old.serials)
         if (allocated.has(z) || locked.has(z))
           check(
-            model === old.model && serials.includes(z),
+            location === old.location &&
+              model === old.model &&
+              serials.includes(z),
             "Cannot change a reserved or received serial: " + z,
           );
       for (const z of serials)
@@ -503,6 +509,7 @@ function api(s, b, key, res) {
       const { history = [], ...before } = old;
       s.stock[id - 1] = {
         ...before,
+        location,
         model,
         qty: old.qty < 0 ? -qty : qty,
         serials,
@@ -531,15 +538,37 @@ function api(s, b, key, res) {
           "Serial count exceeds remaining balance",
         );
       }
-      for (const source of sources()) {
-        if (source.location !== old.location) continue;
-        for (const item of source.items) {
+      // Keep checking the original store even when its last row moves.
+      for (const source of sources(0, [old.location])) {
+        if (![old.location, location].includes(source.location)) continue;
+        for (const item of source.items.filter((x) =>
+          [old.model, model].includes(x.model),
+        )) {
           const previous = originalSources
             .find((y) => y.location === source.location)
-            .items.find((y) => y.model === item.model);
+            ?.items.find((y) => y.model === item.model);
           check(
-            item.available >= Math.min(0, previous.available),
+            item.available >= Math.min(0, previous?.available ?? 0),
             "Correction conflicts with location reservations",
+          );
+          const rows = s.stock.filter(
+            (y) => y.model === item.model && y.location === source.location,
+          );
+          const received = s.deliveries
+            .filter((y) => y.model === item.model && y.from === source.location)
+            .reduce((n, y) => n + y.received, 0);
+          const usable = rows.filter((y) => y.condition !== "Faulty");
+          check(
+            usable.reduce((n, y) => n + y.qty, 0) - received >=
+              usable.flatMap((y) => y.serials).filter((z) => !allocated.has(z))
+                .length,
+            "Correction conflicts with received units at this location",
+          );
+          check(
+            rows
+              .filter((y) => y.condition === "Faulty")
+              .reduce((n, y) => n + y.qty - y.serials.length, 0) >= 0,
+            "Correction conflicts with faulty stock at this location",
           );
         }
       }
