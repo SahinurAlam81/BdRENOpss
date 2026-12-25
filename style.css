@@ -574,3 +574,15 @@ button:disabled {
   overflow: auto;
   margin-top: 6px;
 }
+.managerRecipient {
+  padding: 12px 16px;
+  background: #eaf7f4;
+  border-radius: 10px;
+}
+.managerRecipient label {
+  margin: 0;
+  color: #076352;
+}
+.managerRecipient small {
+  margin-top: 8px;
+}

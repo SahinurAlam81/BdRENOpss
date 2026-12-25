@@ -1357,7 +1357,7 @@ function openForm(a, id) {
         note;
       break;
     case "request":
-      label = "Submit requisition";
+      label = "Send to Manager";
       h =
         "<p>" +
         esc(
@@ -1366,6 +1366,9 @@ function openForm(a, id) {
             .join(" · "),
         ) +
         "</p>" +
+        '<div class="managerRecipient">' +
+        approverField("Manager", u.id, true) +
+        "</div>" +
         (u.phone
           ? ""
           : f(
@@ -1385,7 +1388,6 @@ function openForm(a, id) {
           "From (BdREN)",
         ) +
         suggest("station", "To", stations(), r.station) +
-        approverField("Manager", u.id, true) +
         "<h3>Equipment</h3><small>Choose a model with its brand and type. If specifying serials, enter one per unit.</small>" +
         (!models().length
           ? "<p>Add a model under Administration → Catalogue before submitting.</p>"
@@ -1608,6 +1610,16 @@ function openForm(a, id) {
       draft.value = "Draft";
       draft.textContent = "Save draft";
       footer.append(draft);
+      const manager = modal.querySelector('select[name="approver"]');
+      manager.options[0].textContent =
+        manager.options.length > 1
+          ? "Select a Manager by name"
+          : "No active Manager available";
+      manager.onchange = () => {
+        submit.title = manager.value
+          ? "Send to " + manager.selectedOptions[0].textContent
+          : "Select a Manager first";
+      };
     }
     footer.append(submit);
   } else modal.append(footer);
@@ -2265,6 +2277,12 @@ document.onsubmit = async (e) => {
       if (!confirm(out.warning + ". Save with warning?")) return;
       await api({ ...b, accept: true });
     }
+    if (action === "request" && b.mode === "Submit")
+      alert(
+        "Requisition sent to " +
+          el.elements.namedItem("approver").selectedOptions[0].textContent +
+          ".",
+      );
     if (action === "register" || action === "forgot")
       alert(
         action === "register"
