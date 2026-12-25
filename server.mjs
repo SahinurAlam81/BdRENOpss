@@ -167,6 +167,21 @@ function api(s, b, key, res) {
     canStock = (admin && u.id === 1) || u.canStock === true,
     inventory = store || canStock,
     all = has("Manager", "GM", "Procurement", "Store Officer");
+  const stages = ["Manager", "GM", "Procurement"];
+  const eligible = (person, role, owner) =>
+    stages.includes(role) &&
+    person?.active &&
+    person.role === role &&
+    person.id !== owner;
+  function assign(q, role) {
+    const person = user(b.approver);
+    check(
+      eligible(person, role, q.owner),
+      "Select an active " + role + " other than the requester",
+    );
+    q.approver = person.id;
+    q.assignedTo = person.name;
+  }
   const req = (n) => s.requests[n - 1],
     dest = (n) => s.stations.find((x) => x.name === n);
   const visible = (x) =>
@@ -292,6 +307,9 @@ function api(s, b, key, res) {
     const data = {
       me: { ...clean(u), canRequest, canStock },
       team: directory(s.users),
+      approvers: s.users
+        .filter((x) => x.active && stages.includes(x.role))
+        .map(({ id, name, role, username }) => ({ id, name, role, username })),
       supervisors,
       users: admin ? s.users.map(clean) : [],
       stations: nm
@@ -778,12 +796,39 @@ function api(s, b, key, res) {
         decisions: [],
         id: id || s.requests.length + 1,
       };
+      if (row.status === "Manager") {
+        assign(row, "Manager");
+        row.decisions.push({
+          ...stamp,
+          decision: "Submit",
+          forwardedTo: row.assignedTo,
+          recipient: row.approver,
+        });
+      }
       s.requests[row.id - 1] = row;
+      break;
+    }
+    case "assign": {
+      check(
+        admin &&
+          r &&
+          r.status === b.stage &&
+          stages.includes(r.status) &&
+          !eligible(user(r.approver), r.status, r.owner),
+      );
+      assign(r, r.status);
+      r.decisions.push({
+        ...stamp,
+        decision: "Assign " + r.status,
+        forwardedTo: r.assignedTo,
+        recipient: r.approver,
+      });
       break;
     }
     case "review":
       check(
-        r.owner !== u.id &&
+        r.approver === u.id &&
+          r.owner !== u.id &&
           r.status === u.role &&
           ["Manager", "GM", "Procurement"].includes(u.role),
       );
@@ -822,7 +867,7 @@ function api(s, b, key, res) {
         }
         r.reserved = true;
       }
-      r.decisions.push({ ...stamp, note, decision: b.decision });
+
       r.status =
         b.decision === "Approve"
           ? {
@@ -833,6 +878,16 @@ function api(s, b, key, res) {
           : b.decision === "Return"
             ? "Returned"
             : "Rejected";
+      r.approver = null;
+      r.assignedTo = "";
+      if (stages.includes(r.status)) assign(r, r.status);
+      r.decisions.push({
+        ...stamp,
+        note,
+        decision: b.decision,
+        forwardedTo: r.assignedTo,
+        recipient: r.approver,
+      });
       break;
     case "dispatch": {
       check(

@@ -41,6 +41,9 @@ try {
     "Store Officer",
     "NMSS",
     "NMSS",
+    "Manager",
+    "GM",
+    "Procurement",
   ].entries()) {
     const id = i + 2,
       username = "user" + id;
@@ -128,13 +131,24 @@ try {
   );
   await send(2, "request", {
     from: "A",
+    approver: 3,
     station: "Campus",
     purpose: "Upgrade",
     lines: [{ model, qty: 3, serials: "A B C" }],
   });
   await assert.rejects(send(4, "review", { id: 1, decision: "Approve" }));
-  for (const n of [3, 4, 5])
-    await send(n, "review", { id: 1, decision: "Approve" });
+  await assert.rejects(
+    send(3, "review", { id: 1, decision: "Approve", approver: 5 }),
+  );
+  await assert.rejects(send(3, "review", { id: 1, decision: "Approve" }));
+  for (const n of [3, 4, 5]) {
+    const pending = (await send(n, "view")).requests[0];
+    assert.equal(pending.approver, n);
+    await assert.rejects(
+      send(n + 6, "review", { id: 1, decision: "Approve", approver: n + 1 }),
+    );
+    await send(n, "review", { id: 1, decision: "Approve", approver: n + 1 });
+  }
   assert.equal((await send(6, "view")).stock[0].available, 7);
   await assert.rejects(
     send(1, "correct", { ...edit, version: 1, serials: "X B C" }),
@@ -177,7 +191,7 @@ try {
   await send(7, "work", task);
   assert.match((await send(7, "work", task)).warning, /Overlapping/);
   const team = (await send(7, "view")).team;
-  assert.equal(team.flatMap((g) => g.members).length, 8);
+  assert.equal(team.flatMap((g) => g.members).length, 11);
   assert.equal(team[0].title, "General Manager (GM)");
   assert.equal(team[1].title, "Manager");
   assert.equal(team[2].title, "NMSS");
@@ -292,6 +306,7 @@ try {
   await assert.rejects(send(7, "availability"));
   const request = {
     from: "A",
+    approver: 3,
     station: "Campus",
     purpose: "New lab",
     phone: "0100",
@@ -508,6 +523,34 @@ try {
     }),
     /Dispatched/,
   );
+  await assert.rejects(
+    send(1, "request", { ...request, approver: 4 }),
+    /active Manager/,
+  );
+  await assert.rejects(
+    send(1, "request", { ...request, approver: "" }),
+    /active Manager/,
+  );
+  await send(1, "request", { ...request, approver: 9 });
+  const routed = (await send(9, "view")).requests.at(-1);
+  assert.equal(routed.assignedTo, "user9");
+  await assert.rejects(
+    send(1, "assign", { id: routed.id, stage: "Manager", approver: 3 }),
+  );
+  await send(1, "user", {
+    ...access,
+    id: 9,
+    role: "Manager",
+    status: "Inactive",
+  });
+  await send(1, "assign", { id: routed.id, stage: "Manager", approver: 3 });
+  await send(3, "review", { id: routed.id, decision: "Approve", approver: 10 });
+  await send(10, "review", {
+    id: routed.id,
+    decision: "Approve",
+    approver: 11,
+  });
+  assert.equal((await send(11, "view")).requests.at(-1).assignedTo, "user11");
   console.log("Workflow and directory checks passed");
 } finally {
   child.kill();

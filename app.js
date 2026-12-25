@@ -35,6 +35,8 @@ const title = (k) =>
   ({
     serial: "Serial Number",
     entryDate: "Entry date",
+    assignedTo: "Assigned to",
+    forwardedTo: "Forwarded to",
     qty: "Quantity",
     serials: "Serial Number",
     id: "Reference",
@@ -345,6 +347,34 @@ const workActs = (x) =>
 const documentsFor = (x) =>
   linkFile(x.file) +
   (x.attachments || []).map((doc) => linkFile(doc.file, doc.name)).join("");
+function approverField(role, owner, optional = false) {
+  const choices = data.approvers
+    .filter((x) => x.role === role && x.id !== owner)
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((x) => [x.id, x.name + " (@" + x.username + ")"]);
+  return (
+    f(
+      "approver",
+      optional ? choices : [["", "Select " + role], ...choices],
+      "",
+      optional,
+      "Send to " + role,
+    ) +
+    (choices.length
+      ? ""
+      : "<small>No eligible " +
+        role +
+        " account. Ask an admin to activate one in Administration → Accounts.</small>")
+  );
+}
+const needsAssignment = (x) =>
+  x.status.startsWith("Pending ") &&
+  !data.approvers.some(
+    (p) =>
+      p.id === x.approver &&
+      "Pending " + p.role === x.status &&
+      p.id !== x.owner,
+  );
 const reqActs = (x) =>
   btn("Details", "info", x.id) +
   documentsFor(x) +
@@ -356,7 +386,10 @@ const reqActs = (x) =>
   (u.role === "Admin" && !x.lines.some((l) => l.sent)
     ? btn("Delete", "deleteRequest", x.id, "danger")
     : "") +
-  (x.owner !== u.id && x.status === "Pending " + u.role
+  (u.role === "Admin" && needsAssignment(x)
+    ? btn("Assign " + x.status.slice(8), "assign", x.id)
+    : "") +
+  (x.approver === u.id && x.owner !== u.id && x.status === "Pending " + u.role
     ? btn("Review", "review", x.id)
     : "") +
   (["Store Officer", "Admin"].includes(u.role) &&
@@ -583,7 +616,9 @@ function render() {
     c = challans(),
     w = work();
   const pending = r.filter((x) =>
-    admin ? x.status.startsWith("Pending ") : x.status === "Pending " + u.role,
+    admin
+      ? x.status.startsWith("Pending ")
+      : x.approver === u.id && x.status === "Pending " + u.role,
   );
   const cards = [
     ...(store
@@ -738,6 +773,7 @@ function render() {
               "purpose",
               "items",
               "status",
+              "assignedTo",
             ],
             reqActs,
           ),
@@ -1266,6 +1302,7 @@ function openForm(a, id) {
           "From (BdREN)",
         ) +
         suggest("station", "To", stations(), r.station) +
+        approverField("Manager", u.id, true) +
         "<h3>Equipment</h3><small>Choose a model with its brand and type. If specifying serials, enter one per unit.</small>" +
         (!models().length
           ? "<p>Add a model under Administration → Catalogue before submitting.</p>"
@@ -1278,6 +1315,12 @@ function openForm(a, id) {
         f("note", "area", r.note, true) +
         documentsFor(r) +
         '<label>University emails, request letters and supporting files<input type="file" name="docs" multiple accept=".pdf,.jpg,.jpeg,.png"></label><small>PDF, JPG or PNG · up to 10 files, 5 MB total per save. Existing attachments are retained.</small>';
+      break;
+    case "assign":
+      label = "Assign reviewer";
+      h =
+        esc("RQ-" + r.id + " · " + r.station) +
+        approverField(r.status, r.owner);
       break;
     case "review":
       h =
@@ -1295,6 +1338,14 @@ function openForm(a, id) {
         "</p>" +
         documentsFor(r) +
         f("decision", ["Approve", "Return", "Reject"]) +
+        (u.role === "Procurement"
+          ? ""
+          : '<div id="nextReviewer">' +
+            approverField(
+              u.role === "Manager" ? "GM" : "Procurement",
+              r.owner,
+            ) +
+            "</div>") +
         note;
       break;
     case "dispatch":
@@ -1390,7 +1441,8 @@ function openForm(a, id) {
                 r.id +
                 " · " +
                 (i ? "Previous version · " : "") +
-                reqStatus(v),
+                reqStatus(v) +
+                (v.assignedTo ? " · " + v.assignedTo : ""),
               "<p>" +
                 esc(
                   [time(v.at), v.actor, v.designation, v.phone]
@@ -1422,6 +1474,7 @@ function openForm(a, id) {
                       "actor",
                       "role",
                       "decision",
+                      "forwardedTo",
                       "note",
                     ])
                   : ""),
@@ -1501,6 +1554,13 @@ function openForm(a, id) {
           .includes(e.target.value.trim().toUpperCase());
     };
     update();
+  }
+  if (a === "review" && $("#nextReviewer")) {
+    modal.querySelector('[name="decision"]').onchange = (e) => {
+      const skip = e.target.value !== "Approve";
+      $("#nextReviewer").hidden = skip;
+      $("#nextReviewer select").disabled = skip;
+    };
   }
   if (a === "request") updateLines();
 }
@@ -1998,6 +2058,8 @@ document.onsubmit = async (e) => {
       b.canRequest = fd.has("canRequest");
       b.canStock = fd.has("canStock");
     }
+    if (action === "assign")
+      b.stage = data.requests.find((r) => r.id === record).status;
     if (action === "deleteRequest") {
       const original = data.requests.find((x) => x.id === record);
       b.status = original.status;
@@ -2009,6 +2071,8 @@ document.onsubmit = async (e) => {
         data.entries.find((y) => y.id === record).history?.length || 0;
     if (action === "request") {
       b.mode = e.submitter?.value === "Draft" ? "Draft" : "Submit";
+      if (b.mode === "Submit" && !b.approver)
+        throw Error("Select a Manager to submit, or save a draft.");
       const uploads = fd.getAll("docs").filter((file) => file.size);
       delete b.docs;
       if (
