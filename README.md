@@ -6,8 +6,8 @@ BdREN Field Operations &amp; Equipment Management System
 Use Node.js 24 from this directory. Run `node server.mjs` and visit http://127.0.0.1:3000. No package install is required. The first launch generates an admin password in the terminal unless ADMIN_PASSWORD is set. Use username admin and change the password under My Profile. Keep the SQLite database and credentials private. PORT and DB override the defaults. Run `node test.mjs` for an isolated workflow test.
 
 1. Add stations and catalogue models in Administration. Register each staff member and assign their role, supervisor, station and schedule. Use English three-letter day names for weekly holidays. Confirm identity independently before approving a password reset.
-2. Enter stock as Store Officer. Submit a request as Network Engineer. Manager, GM and Procurement review sequentially.
-3. Dispatch one model at a time from Requisitions. Print the Gate Pass under Deliveries. Each station's NMSS records serials at receipt and submits signed files under Challans.
+2. Grant stock entry and requisition permissions under Administration. Submit a request to a named Manager. Manager, GM and Procurement review sequentially.
+3. Procurement confirms approved serials and issues a Gate Pass per line. The destination NMSS verifies type, model and serials by typing, pasting or loading a CSV/TXT list without headers. Matching units are dispatched and received together. Print each challan and upload the signed copy under Challans.
 4. Record work in Dhaka time. Enter regular and extra hours separately. Overlapping minutes in the filtered report are attributed to the earliest starting task. Export Excel XML or choose Save as PDF in the browser print dialog.
 
 ## Pilot limits

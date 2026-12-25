@@ -311,7 +311,10 @@ const deliveries = () =>
   data.deliveries.map((x) => ({
     ...x,
     pending: x.qty - x.received,
-    status: x.qty === x.received ? "Received" : "Pending Device Receipt",
+    status:
+      x.qty === x.received
+        ? "Dispatched & received"
+        : "Awaiting NMSS verification",
   }));
 const challans = () =>
   data.challans.map((x) => ({
@@ -383,7 +386,7 @@ const reqActs = (x) =>
   ["Draft", "Returned", "Ready for Dispatch"].includes(x.status)
     ? btn(x.status === "Draft" ? "Edit draft" : "Revise", "request", x.id)
     : "") +
-  (u.role === "Admin" && !x.lines.some((l) => l.sent)
+  (u.role === "Admin" && !x.lines.some((l) => l.sent || l.gateId)
     ? btn("Delete", "deleteRequest", x.id, "danger")
     : "") +
   (u.role === "Admin" && needsAssignment(x)
@@ -392,17 +395,17 @@ const reqActs = (x) =>
   (x.approver === u.id && x.owner !== u.id && x.status === "Pending " + u.role
     ? btn("Review", "review", x.id)
     : "") +
-  (["Store Officer", "Admin"].includes(u.role) &&
-  ["Ready for Dispatch", "Partially Dispatched"].includes(x.status)
-    ? btn("Dispatch", "dispatch", x.id)
-    : "");
+  data.deliveries
+    .filter((d) => d.req === x.id)
+    .map((d) => btn("Gate Pass GP-" + d.id, "gate", d.id))
+    .join("");
 const deliveryActs = (x) =>
   btn("Gate Pass", "gate", x.id) +
   btn("RQ-" + x.req, "info", x.req) +
   btn("Issues (" + x.issues.length + ")", "issues", x.id) +
   (u.role === "NMSS"
     ? btn("Report issue", "issue", x.id) +
-      (x.pending ? btn("Device Receive", "receive", x.id) : "")
+      (x.pending ? btn("Verify & dispatch", "receive", x.id) : "")
     : "");
 const challanActs = (x) =>
   btn("Print / PDF", "print", x.id) +
@@ -632,15 +635,7 @@ function render() {
       ? [["Pending approvals", pending.length, "Approvals"]]
       : []),
     [
-      "Awaiting dispatch",
-      r.filter((x) =>
-        ["Ready for Dispatch", "Partially Dispatched"].includes(x.status),
-      ).length,
-      "Requisitions",
-      "ready",
-    ],
-    [
-      "Pending receipts",
+      "NMSS verification",
       d.filter((x) => x.pending).length,
       "Deliveries",
       "pending",
@@ -682,12 +677,100 @@ function render() {
           .join("") +
         "</div>" +
         box(
-          "Latest requisitions",
-          table(
-            r.slice(-5).reverse(),
-            ["reference", "station", "items", "status"],
-            reqActs,
-          ),
+          "Requisition progress",
+          "<small>Updated " +
+            esc(time()) +
+            " · Refreshes every 30 seconds</small>" +
+            table(
+              [...r].reverse().map((x) => {
+                const passes = d.filter((y) => y.req === x.id),
+                  docs = c.filter((y) => y.req === x.id);
+                return {
+                  ...x,
+                  assignedTo:
+                    x.assignedTo ||
+                    (passes.some((y) => y.pending) ||
+                    docs.some((y) => !y.signed)
+                      ? "NMSS · " + x.station
+                      : ["Draft", "Returned"].includes(x.status)
+                        ? x.actor
+                        : "—"),
+                  route: [x.from, x.station].filter(Boolean).join(" → "),
+                  progress: x.decisions
+                    .map(
+                      (v) =>
+                        time(v.at) +
+                        " · " +
+                        v.actor +
+                        " · " +
+                        v.decision +
+                        (v.forwardedTo ? " → " + v.forwardedTo : ""),
+                    )
+                    .join("\n"),
+                  verification: passes
+                    .map(
+                      (y) =>
+                        "GP-" +
+                        y.id +
+                        " · " +
+                        modelLabel(y.model) +
+                        " · " +
+                        y.received +
+                        "/" +
+                        y.qty +
+                        " verified" +
+                        (y.issues.length
+                          ? " · " + y.issues.length + " issues"
+                          : ""),
+                    )
+                    .join("\n"),
+                  challans: docs
+                    .map(
+                      (y) =>
+                        "CH-" +
+                        y.id +
+                        " · " +
+                        y.actor +
+                        " · " +
+                        time(y.at) +
+                        " · " +
+                        y.status +
+                        (y.upload
+                          ? " · " + y.upload.actor + " · " + time(y.upload.at)
+                          : ""),
+                    )
+                    .join("\n"),
+                };
+              }),
+              [
+                "reference",
+                "route",
+                "status",
+                "assignedTo",
+                "progress",
+                "verification",
+                "challans",
+              ],
+              (x) =>
+                reqActs(x) +
+                d
+                  .filter(
+                    (y) => y.req === x.id && y.pending && u.role === "NMSS",
+                  )
+                  .map((y) => btn("Verify GP-" + y.id, "receive", y.id))
+                  .join("") +
+                c
+                  .filter((y) => y.req === x.id)
+                  .map(
+                    (y) =>
+                      btn("Print CH-" + y.id, "print", y.id) +
+                      linkFile(y.signed, "Signed CH-" + y.id) +
+                      (!y.signed && u.role === "NMSS"
+                        ? btn("Upload CH-" + y.id, "sign", y.id)
+                        : ""),
+                  )
+                  .join(""),
+            ),
         ) +
         box(
           "Recent work",
@@ -739,7 +822,7 @@ function render() {
           ),
         ) +
         box(
-          "Dispatches",
+          "Gate passes",
           table(d, ["at", "model", "station", "qty", "pending"], deliveryActs),
         ) +
         box(
@@ -781,7 +864,7 @@ function render() {
       break;
     case "Deliveries":
       html = box(
-        "Dispatch register",
+        "Gate passes and NMSS verification",
         table(
           filters.pending ? d.filter((x) => x.pending) : d,
           [
@@ -942,8 +1025,8 @@ function render() {
         "Admin · Activate staff and assign a station, supervisor and schedule.",
         "Admin or Network Engineer · Submit equipment lines and supporting documents.",
         "Manager → GM → Procurement · Final approval reserves matching stock.",
-        "Store Officer · Dispatch reserved units and print a Gate Pass.",
-        "NMSS · Check serials at the destination. Device Receive deducts the confirmed quantity.",
+        "Procurement · Final approval generates a Gate Pass for each equipment line.",
+        "NMSS · Verify the equipment type, model and serials to dispatch, receive and print the challan.",
         "NMSS · Print three challan copies and upload the signed copy. Stock stays unchanged.",
         "All staff · Record work and review logged hours in Reports.",
       ]
@@ -1111,7 +1194,7 @@ function openForm(a, id) {
         (x.id === 1 || x.canRequest ? "checked" : "") +
         '> Create and revise requisitions</label><label><input type="checkbox" name="canStock" ' +
         (x.id === 1 || x.canStock ? "checked" : "") +
-        "> Add stock entries</label><small>Stock entry includes viewing inventory. Dispatch and corrections remain role-based.</small></fieldset>" +
+        "> Add stock entries</label><small>Stock entry includes viewing inventory. Only admins can correct stock entries.</small></fieldset>" +
         (x.requestedStation
           ? "<p>Requested station: " + esc(x.requestedStation) + "</p>"
           : "") +
@@ -1338,54 +1421,71 @@ function openForm(a, id) {
         "</p>" +
         documentsFor(r) +
         f("decision", ["Approve", "Return", "Reject"]) +
+        '<div id="nextReviewer">' +
         (u.role === "Procurement"
-          ? ""
-          : '<div id="nextReviewer">' +
-            approverField(
+          ? r.lines
+              .filter((l) => !l.serials?.length)
+              .map((l) =>
+                f(
+                  "gateSerials",
+                  "area",
+                  "",
+                  false,
+                  modelLabel(l.model) + " · " + l.qty + " Gate Pass serials",
+                ),
+              )
+              .join("") +
+            "<small>Approval generates a Gate Pass for each line and sends it to the destination NMSS.</small>"
+          : approverField(
               u.role === "Manager" ? "GM" : "Procurement",
               r.owner,
-            ) +
-            "</div>") +
+            )) +
+        "</div>" +
         note;
       break;
-    case "dispatch":
-      h =
-        esc("From (BdREN): " + (r.from || "Store") + " → " + r.station) +
-        table(r.lines, ["model", "brand", "type", "serials", "qty", "sent"]) +
-        f(
-          "model",
-          r.lines
-            .filter((l) => l.sent < l.qty)
-            .map((l) => [l.model, modelLabel(l.model)]),
-        ) +
-        qty +
-        note;
-      label = "Dispatch";
-      break;
-    case "receive":
+    case "receive": {
       h =
         esc(
-          d.station +
+          "GP-" +
+            d.id +
             " · " +
-            modelLabel(d.model) +
+            d.station +
             " · " +
             (d.qty - d.received) +
-            " outstanding" +
-            (d.serials?.length
-              ? " · Approved serials: " + d.serials.join(", ")
-              : ""),
+            " pending",
         ) +
-        qty +
+        (d.gate
+          ? f(
+              "deviceType",
+              [["", "Select type"], ...new Set(data.models.map((m) => m.type))],
+              "",
+              false,
+              "Equipment type",
+            ) +
+            f(
+              "deviceModel",
+              [
+                ["", "Select model"],
+                ...data.models.map((m) => [m.model, modelLabel(m.model)]),
+              ],
+              "",
+              false,
+              "Equipment model",
+            )
+          : "") +
+        '<label>Upload serials from CSV or TXT (optional)<input type="file" id="serialUpload" accept=".csv,.txt"></label>' +
         f(
           "serials",
           "area",
           "",
           false,
-          "Serials (one per unit, comma separated)",
+          "Serial numbers · paste from Excel or type one per line",
         ) +
+        '<output id="matchStatus" aria-live="polite"></output>' +
         note;
-      label = "Confirm Device Receive";
+      label = "Verify, dispatch & print challan";
       break;
+    }
     case "issue":
       h = f("note", "area", "", false, "Describe mismatch or damage");
       break;
@@ -1559,7 +1659,55 @@ function openForm(a, id) {
     modal.querySelector('[name="decision"]').onchange = (e) => {
       const skip = e.target.value !== "Approve";
       $("#nextReviewer").hidden = skip;
-      $("#nextReviewer select").disabled = skip;
+      $("#nextReviewer")
+        .querySelectorAll("select,textarea")
+        .forEach((el) => (el.disabled = skip));
+    };
+  }
+  if (a === "receive") {
+    const input = modal.querySelector('[name="serials"]');
+    const used = new Set(
+      data.challans.filter((c) => c.delivery === id).flatMap((c) => c.serials),
+    );
+    const checkMatch = () => {
+      const values = input.value
+        .toUpperCase()
+        .split(/[\s,;]+/)
+        .filter(Boolean);
+      const bad = values.filter(
+        (z) => used.has(z) || (d.serials.length && !d.serials.includes(z)),
+      );
+      const mismatch =
+        d.gate &&
+        ["deviceType", "deviceModel"].some((k, i) => {
+          const value = input.form.elements.namedItem(k).value;
+          return value && value !== [d.type, d.model][i];
+        });
+      const error = mismatch
+        ? "Device does not match Gate Pass"
+        : bad.length
+          ? "Unmatched or already received: " + bad.join(", ")
+          : new Set(values).size !== values.length
+            ? "Duplicate serial"
+            : values.length > d.qty - d.received
+              ? "Too many serials"
+              : "";
+      input.setCustomValidity(error);
+      $("#matchStatus").textContent =
+        error || values.length + " serials entered";
+      $("#matchStatus").className = error ? "danger" : "chip";
+    };
+    input.oninput = checkMatch;
+    input.form.onchange = checkMatch;
+    $("#serialUpload").onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      if (file.size > 1048576) {
+        alert("Choose a serial list under 1 MB");
+        return;
+      }
+      input.value = (await file.text()).replaceAll('"', "");
+      checkMatch();
     };
   }
   if (a === "request") updateLines();
@@ -1593,14 +1741,7 @@ function documentPrint(a, id) {
         "</p>" +
         table(
           [{ ...x, ...m }],
-          [
-            "type",
-            "brand",
-            "model",
-            "qty",
-            ...(gate ? [] : ["serials"]),
-            "note",
-          ],
+          ["type", "brand", "model", "qty", "serials", "note"],
         ) +
         '<footer class="row"><div>________________________<br>Authorized Signature<br>Name: ' +
         esc(gate ? x.actor : x.engineer) +
@@ -1653,7 +1794,7 @@ function reports(store) {
   let rows = deliveries(),
     cols = ["station", "model", "qty", "received", "pending", "at", "status"],
     act = deliveryActs,
-    basis = "Dispatch date";
+    basis = "Gate Pass date";
   const i = names.indexOf(report);
   if (!i) {
     rows = work();
@@ -2065,6 +2206,12 @@ document.onsubmit = async (e) => {
       b.status = original.status;
       b.at = original.at;
     }
+    if (action === "review") b.gateSerials = fd.getAll("gateSerials");
+    if (action === "receive") {
+      const values = b.serials.split(/[\s,;]+/).filter(Boolean);
+      b.qty = values.length;
+      b.serials = values.join(",");
+    }
     if (action === "transfer") b.serials = fd.getAll("selected").join(",");
     if (["correct", "transfer", "deleteStock"].includes(action))
       b.version =
@@ -2127,6 +2274,7 @@ document.onsubmit = async (e) => {
     auth = "login";
     modal.close();
     await refresh();
+    if (out.challan) documentPrint("print", out.challan);
   } catch (err) {
     alert(err.message);
   } finally {
@@ -2134,3 +2282,29 @@ document.onsubmit = async (e) => {
   }
 };
 refresh().catch((e) => alert(e.message));
+
+setInterval(async () => {
+  if (!u || page !== "Dashboard" || modal.open || document.hidden) return;
+  const previous = data;
+  try {
+    const latest = await api({ action: "view" });
+    if (
+      data !== previous ||
+      page !== "Dashboard" ||
+      modal.open ||
+      document.hidden
+    )
+      return;
+    const scroll = [...document.querySelectorAll("section .box")].map(
+      (x) => x.scrollLeft,
+    );
+    data = latest;
+    u = data.me;
+    render();
+    document
+      .querySelectorAll("section .box")
+      .forEach((x, i) => (x.scrollLeft = scroll[i] || 0));
+  } catch {
+    /* Retry at the next refresh without interrupting an open workflow. */
+  }
+}, 30000);

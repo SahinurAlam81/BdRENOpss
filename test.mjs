@@ -157,23 +157,56 @@ try {
     send(1, "correct", { ...edit, version: 1, location: "New store" }),
     /reserved or received/,
   );
-  await send(6, "dispatch", { id: 1, model, qty: 3 });
+  await assert.rejects(send(6, "dispatch", { id: 1, model, qty: 3 }));
+  const gate = (await send(7, "view")).deliveries[0];
+  assert.equal(gate.role, "Procurement");
+  assert.deepEqual(gate.serials, ["A", "B", "C"]);
+  assert.equal((await send(7, "view")).requests[0].lines[0].sent, 0);
+  const device = { deviceType: "Network", deviceModel: model };
+  await assert.rejects(
+    send(7, "receive", {
+      ...device,
+      deviceType: "Wrong",
+      id: 1,
+      qty: 1,
+      serials: "A",
+    }),
+  );
   const verify = async (balance, reserved) =>
     assert.deepEqual((await send(6, "view")).stock, [
       { model, balance, reserved, available: 7, faulty: 1 },
     ]);
   await verify(10, 3);
-  await assert.rejects(send(7, "receive", { id: 1, qty: 1, serials: "D" }));
-  const receipt = { id: 1, qty: 2, serials: "A B", nonce: randomUUID() };
+  await assert.rejects(
+    send(7, "receive", { ...device, id: 1, qty: 1, serials: "D" }),
+  );
+  const receipt = {
+    ...device,
+    id: 1,
+    qty: 2,
+    serials: "A B",
+    nonce: randomUUID(),
+  };
   await assert.rejects(send(8, "receive", receipt));
   await Promise.all([send(7, "receive", receipt), send(7, "receive", receipt)]);
   await verify(8, 1);
-  await assert.rejects(send(7, "receive", { id: 1, qty: 1, serials: "A" }));
-  await send(7, "receive", { id: 1, qty: 1, serials: "C" });
+  await assert.rejects(
+    send(7, "receive", { ...device, id: 1, qty: 1, serials: "A" }),
+  );
+  await send(7, "receive", { ...device, id: 1, qty: 1, serials: "C" });
   await send(7, "sign", {
     id: 1,
     file: Buffer.from("%PDF-1.4 test").toString("base64"),
   });
+  assert.equal(
+    (await send(1, "view")).requests[0].status,
+    "Signed challan pending",
+  );
+  await send(7, "sign", {
+    id: 2,
+    file: Buffer.from("%PDF-1.4 test").toString("base64"),
+  });
+  assert.equal((await send(1, "view")).requests[0].status, "Completed");
   await verify(7, 0);
   assert.deepEqual((await send(1, "view")).locationStock, [
     { location: "A", model, balance: 7, available: 7, faulty: 1 },
@@ -551,6 +584,10 @@ try {
     approver: 11,
   });
   assert.equal((await send(11, "view")).requests.at(-1).assignedTo, "user11");
+  await assert.rejects(
+    send(11, "review", { id: routed.id, decision: "Approve" }),
+    /approved serial/,
+  );
   console.log("Workflow and directory checks passed");
 } finally {
   child.kill();

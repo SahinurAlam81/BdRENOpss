@@ -202,7 +202,7 @@ function api(s, b, key, res) {
           sum(s.deliveries.filter((x) => x.model === model)) -
           received +
           holds
-            .filter((l) => l.model === model)
+            .filter((l) => l.model === model && !l.gateId)
             .reduce((n, l) => n + l.qty - l.sent, 0),
         balance = sum(rows) - faulty - received;
       return {
@@ -842,6 +842,19 @@ function api(s, b, key, res) {
           dest(r.station),
           "Register the destination station before approval",
         );
+        const extra = Array.isArray(b.gateSerials) ? [...b.gateSerials] : [];
+        for (const line of r.lines) {
+          if (!line.serials?.length)
+            line.serials = String(extra.shift() || "")
+              .toUpperCase()
+              .split(/[\s,;]+/)
+              .filter(Boolean);
+          check(
+            line.serials.length === line.qty &&
+              new Set(line.serials).size === line.qty,
+            "Enter one unique approved serial per unit for " + line.model,
+          );
+        }
         if (r.from) validateSource(r.from, r.lines);
         for (const l of r.lines) {
           const item = s.models.find((y) => y.model === l.model);
@@ -866,6 +879,28 @@ function api(s, b, key, res) {
             );
         }
         r.reserved = true;
+        for (const line of r.lines) {
+          line.gateId = s.deliveries.length + 1;
+          const item = s.models.find((x) => x.model === line.model);
+          s.deliveries.push({
+            ...stamp,
+            id: line.gateId,
+            req: r.id,
+            from: r.from,
+            owner: r.owner,
+            station: r.station,
+            address: dest(r.station).address,
+            model: line.model,
+            type: item.type,
+            brand: item.brand,
+            qty: line.qty,
+            serials: [...line.serials],
+            received: 0,
+            note,
+            issues: [],
+            gate: true,
+          });
+        }
       }
 
       r.status =
@@ -873,7 +908,7 @@ function api(s, b, key, res) {
           ? {
               Manager: "GM",
               GM: "Procurement",
-              Procurement: "Ready for Dispatch",
+              Procurement: "Awaiting NMSS verification",
             }[u.role]
           : b.decision === "Return"
             ? "Returned"
@@ -889,39 +924,6 @@ function api(s, b, key, res) {
         recipient: r.approver,
       });
       break;
-    case "dispatch": {
-      check(
-        store &&
-          ["Ready for Dispatch", "Partially Dispatched"].includes(r.status),
-      );
-      const line = r.lines.find((l) => l.model === model);
-      check(
-        valid(qty) &&
-          qty <= line.qty - line.sent &&
-          (r.reserved || qty <= stock.find((y) => y.model === model).available),
-        "Insufficient available or approved units",
-      );
-      line.sent += qty;
-      r.status = r.lines.every((l) => l.sent === l.qty)
-        ? "Fully Dispatched"
-        : "Partially Dispatched";
-      s.deliveries.push({
-        ...stamp,
-        id: s.deliveries.length + 1,
-        req: r.id,
-        from: r.from,
-        owner: r.owner,
-        station: r.station,
-        address: dest(r.station).address,
-        model,
-        qty,
-        serials: line.serials?.slice(line.sent - qty, line.sent) || [],
-        received: 0,
-        note,
-        issues: [],
-      });
-      break;
-    }
     case "issue":
     case "receive": {
       check(nm && d.station === u.station);
@@ -933,6 +935,11 @@ function api(s, b, key, res) {
         valid(qty) && qty <= d.qty - d.received && qty === serials.length,
         "Enter one serial per received unit",
       );
+      if (d.gate)
+        check(
+          b.deviceType === d.type && b.deviceModel === d.model,
+          "Equipment type or model does not match the Gate Pass",
+        );
       const used = new Set(s.challans.flatMap((y) => y.serials));
       for (const z of serials) {
         const batch = s.stock.find((y) => y.serials.includes(z));
@@ -973,6 +980,15 @@ function api(s, b, key, res) {
       }
       d.received += qty;
       const q = req(d.req);
+      if (d.gate) {
+        const line = q.lines.find((l) => l.gateId === d.id);
+        line.sent = d.received;
+        d.dispatchedAt = stamp.at;
+        q.status = q.lines.every((l) => l.sent === l.qty)
+          ? "Signed challan pending"
+          : "Partially verified";
+      }
+      result.challan = s.challans.length + 1;
       s.challans.push({
         ...stamp,
         id: s.challans.length + 1,
@@ -996,6 +1012,14 @@ function api(s, b, key, res) {
       c.signed = file();
       check(c.signed, "Attach signed copy");
       c.upload = stamp;
+      if (
+        req(c.req).lines.every((l) => l.sent === l.qty) &&
+        s.deliveries
+          .filter((y) => y.req === c.req)
+          .every((y) => y.received === y.qty) &&
+        s.challans.filter((y) => y.req === c.req).every((y) => y.signed)
+      )
+        req(c.req).status = "Completed";
       break;
     case "work": {
       const f = fields(
