@@ -1035,6 +1035,24 @@ const locationField = (value = "") =>
     ),
     value,
   );
+function selectTransferSerials(text, picks) {
+  const requested = new Set(),
+    duplicates = new Set(),
+    unavailable = [];
+  for (const serial of text
+    .toUpperCase()
+    .split(/[\s,;]+/)
+    .filter(Boolean)) {
+    if (requested.has(serial)) duplicates.add(serial);
+    requested.add(serial);
+  }
+  for (const pick of picks) {
+    const matched = requested.delete(pick.value.toUpperCase());
+    pick.checked = matched && !pick.disabled;
+    if (matched && pick.disabled) unavailable.push(pick.value);
+  }
+  return { missing: [...requested], unavailable, duplicates: [...duplicates] };
+}
 function openForm(a, id) {
   const r = data.requests.find((x) => x.id === id) || {},
     x = data.users.find((x) => x.id === id) || {},
@@ -1117,6 +1135,8 @@ function openForm(a, id) {
         "</p>" +
         locationField("") +
         "<small>Choose or enter the destination store.</small>" +
+        '<label>Paste serial numbers from Excel<textarea id="pasteSerials" placeholder="Paste a column or a range of cells here"></textarea></label>' +
+        '<small>Pasting replaces the selection. Clear the box to reset, or adjust individual checkboxes below.</small><div id="pasteResult" role="status"></div>' +
         f("findSerial", "search", "", true, "Search serial numbers") +
         '<div class="pickSerials">' +
         entry.serials
@@ -1442,6 +1462,9 @@ function openForm(a, id) {
   if (a === "transfer") {
     const entry = data.entries.find((y) => y.id === id);
     const picks = [...modal.querySelectorAll('[name="selected"]')];
+    const paste = $("#pasteSerials"),
+      result = $("#pasteResult");
+    const search = modal.querySelector('[name="findSerial"]');
     const update = () => {
       const count = picks.filter((p) => p.checked).length;
       $("#moveCount").textContent =
@@ -1450,10 +1473,28 @@ function openForm(a, id) {
         (entry.qty - count) +
         " remaining at " +
         entry.location;
-      submit.disabled = !count;
+      submit.disabled = !count || !paste.validity.valid;
     };
     picks.forEach((p) => (p.onchange = update));
-    modal.querySelector('[name="findSerial"]').oninput = (e) => {
+    paste.oninput = () => {
+      const { missing, unavailable, duplicates } = selectTransferSerials(
+        paste.value,
+        picks,
+      );
+      const warnings = [];
+      if (missing.length)
+        warnings.push("Not found in this entry: " + missing.join(", "));
+      if (unavailable.length)
+        warnings.push("Reserved or received: " + unavailable.join(", "));
+      paste.setCustomValidity(warnings.join(" "));
+      if (duplicates.length)
+        warnings.push("Duplicates counted once: " + duplicates.join(", "));
+      result.textContent = warnings.join("\n");
+      search.value = "";
+      for (const pick of picks) pick.parentElement.hidden = false;
+      update();
+    };
+    search.oninput = (e) => {
       for (const p of picks)
         p.parentElement.hidden = !p.value
           .toUpperCase()

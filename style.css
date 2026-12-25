@@ -566,3 +566,11 @@ button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
+#pasteResult {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  color: #a53024;
+  max-height: 110px;
+  overflow: auto;
+  margin-top: 6px;
+}
