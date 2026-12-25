@@ -14,6 +14,10 @@ const ranks = [
   ["Others", /.*/],
 ];
 
+export function isTeamManager(user) {
+  return Boolean(user?.active && user.hasLoggedIn && user.role === "Manager");
+}
+
 export function directory(users) {
   const groups = ranks.map(([title]) => ({ title, members: [] }));
   for (const x of users) {
@@ -23,7 +27,9 @@ export function directory(users) {
       .toLowerCase()
       .split(/[(,]/)[0]
       .replace(/[^a-z]/g, "");
-    const rank = ranks.findIndex(([, pattern]) => pattern.test(key));
+    const rank = isTeamManager(x)
+      ? ranks.findIndex(([title]) => title === "Manager")
+      : ranks.findIndex(([, pattern]) => pattern.test(key));
     groups[rank].members.push({
       name: x.name,
       designation,

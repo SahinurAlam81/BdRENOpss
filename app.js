@@ -354,20 +354,22 @@ function approverField(role, owner, optional = false) {
   const choices = data.approvers
     .filter((x) => x.role === role && x.id !== owner)
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((x) => [x.id, x.name + " (@" + x.username + ")"]);
+    .map((x) => [x.id, x.name + " · " + x.station + " (@" + x.username + ")"]);
   return (
     f(
       "approver",
       optional ? choices : [["", "Select " + role], ...choices],
       "",
       optional,
-      "Send to " + role,
+      role === "Manager" ? "Send to Manager · Our Team" : "Send to " + role,
     ) +
     (choices.length
       ? ""
-      : "<small>No eligible " +
-        role +
-        " account. Ask an admin to activate one in Administration → Accounts.</small>")
+      : role === "Manager"
+        ? "<small>Managers appear here after an admin assigns the Manager role and they sign in to CampusNet.</small>"
+        : "<small>No eligible " +
+          role +
+          " account. Ask an admin to activate one in Administration → Accounts.</small>")
   );
 }
 const needsAssignment = (x) =>
@@ -1614,7 +1616,7 @@ function openForm(a, id) {
       manager.options[0].textContent =
         manager.options.length > 1
           ? "Select a Manager by name"
-          : "No active Manager available";
+          : "No eligible Manager in Our Team";
       manager.onchange = () => {
         submit.title = manager.value
           ? "Send to " + manager.selectedOptions[0].textContent

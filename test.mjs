@@ -73,6 +73,8 @@ try {
       end: "17:00",
       off: "Fri Sat",
     });
+    if (role === "Manager")
+      assert.ok(!(await send(1, "view")).approvers.some((x) => x.id === id));
     await send(id, "login", { username, password });
   }
   await assert.rejects(
@@ -227,6 +229,18 @@ try {
   assert.equal(team.flatMap((g) => g.members).length, 11);
   assert.equal(team[0].title, "General Manager (GM)");
   assert.equal(team[1].title, "Manager");
+  const managers = (await send(2, "view")).approvers.filter(
+    (x) => x.role === "Manager",
+  );
+  assert.deepEqual(
+    managers.map((x) => x.id),
+    [3, 9],
+  );
+  assert.deepEqual(
+    managers.map((x) => x.name),
+    team[1].members.map((x) => x.name),
+  );
+  assert.ok(managers.every((x) => x.station && x.username));
   assert.equal(team[2].title, "NMSS");
   assert.equal(team[3].title, "Others");
   assert.equal((await send(0, "view")).team, undefined);
