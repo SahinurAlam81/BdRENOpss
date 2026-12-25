@@ -1,7 +1,7 @@
-# BdRENOpss
+# BdREN CampusOps
 BdREN Field Operations &amp; Equipment Management System
 
-## CampusNet local pilot
+## Local pilot
 
 Use Node.js 24 from this directory. Run `node server.mjs` and visit http://127.0.0.1:3000. No package install is required. The first launch generates an admin password in the terminal unless ADMIN_PASSWORD is set. Use username admin and change the password under My Profile. Keep the SQLite database and credentials private. PORT and DB override the defaults. Run `node test.mjs` for an isolated workflow test.
 

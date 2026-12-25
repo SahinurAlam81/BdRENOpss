@@ -147,7 +147,7 @@ const form = (a, html, label) =>
   "<button>" +
   esc(label) +
   "</button></form>";
-const brand = '<div class="brand"><img src="/bdren.png" alt=""> BdREN</div>';
+const brand = '<div class="brand"><img src="/bdren.png" alt=""> BdREN CampusOps</div>';
 async function api(b) {
   const r = await fetch("/api", {
     method: "POST",
@@ -194,7 +194,7 @@ function login() {
   main.innerHTML =
     '<div class="login"><div class="hero">' +
     brand +
-    '<div><div class="eyebrow">OPERATIONS PORTAL</div><h1>CampusNet</h1><p>Manage equipment, coordinate campus deliveries and record daily work.</p></div><svg viewBox="0 0 620 240">' +
+    '<div><div class="eyebrow">OPERATIONS PORTAL</div><h1>BdREN CampusOps</h1><p>Manage equipment, coordinate campus deliveries and record daily work.</p></div><svg viewBox="0 0 620 240">' +
     dots
       .map(([x, y], i) =>
         dots
@@ -240,7 +240,7 @@ function login() {
       ? "An administrator will review your profile."
       : forgot
         ? "Request a reset from your administrator."
-        : "Sign in to your CampusNet workspace.") +
+        : "Sign in to your BdREN CampusOps workspace.") +
     "</p>" +
     form(
       auth,
@@ -269,7 +269,7 @@ function login() {
     (register || forgot
       ? btn("Back to sign in", "auth", "login", "link")
       : btn("Forgot password?", "auth", "forgot", "link") +
-        "<hr><footer>New to CampusNet? " +
+        "<hr><footer>New to BdREN CampusOps? " +
         btn("Create account", "auth", "register", "link") +
         "</footer>") +
     "</div></div>";

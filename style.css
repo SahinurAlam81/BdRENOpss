@@ -179,7 +179,10 @@ aside {
   overflow: auto;
 }
 aside .brand {
-  padding: 0 10px 28px;
+  font-size: 19px;
+  line-height: 1.15;
+  gap: 8px;
+  padding: 0 6px 28px;
 }
 aside button {
   display: block;
