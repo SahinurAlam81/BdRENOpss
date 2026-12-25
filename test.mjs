@@ -268,6 +268,18 @@ try {
       ["B", 1],
     ],
   );
+  const lookup = { location: "A", model: "Bulk" };
+  assert.deepEqual(
+    (await send(1, "stockSerials", lookup)).records.map((x) => x.serial),
+    ["X1", "X2"],
+  );
+  assert.deepEqual(
+    (await send(6, "stockSerials", { ...lookup, location: "B" })).records.map(
+      (x) => x.serial,
+    ),
+    ["Y1"],
+  );
+  await assert.rejects(send(7, "stockSerials", lookup));
   const { sources } = await send(2, "availability");
   assert.deepEqual(
     sources.map((y) => y.items.find((x) => x.model === "Bulk").available),

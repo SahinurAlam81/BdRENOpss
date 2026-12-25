@@ -33,6 +33,8 @@ const roles = [
 ];
 const title = (k) =>
   ({
+    serial: "Serial Number",
+    entryDate: "Entry date",
     qty: "Quantity",
     serials: "Serial Number",
     id: "Reference",
@@ -268,7 +270,7 @@ function cellValue(x, k, cols) {
   if (k === "model") return modelLabel(x.model, cols.includes("brand"));
   return x[k];
 }
-const table = (rows, cols, actions) =>
+const table = (rows, cols, actions, renderCell) =>
   rows.length
     ? "<table><thead><tr>" +
       cols.map((k) => "<th>" + esc(title(k)) + "</th>").join("") +
@@ -279,7 +281,12 @@ const table = (rows, cols, actions) =>
           (x) =>
             "<tr>" +
             cols
-              .map((k) => "<td>" + esc(cellValue(x, k, cols)) + "</td>")
+              .map(
+                (k) =>
+                  "<td>" +
+                  (renderCell?.(x, k) ?? esc(cellValue(x, k, cols))) +
+                  "</td>",
+              )
               .join("") +
             (actions ? "<td>" + actions(x) + "</td>" : "") +
             "</tr>",
@@ -413,7 +420,20 @@ function showTypeStock(name) {
           "<h3>" +
           esc(location + subtotal) +
           "</h3>" +
-          table(entries, ["brand", "model", "balance", "available", "faulty"])
+          table(
+            entries,
+            ["brand", "model", "balance", "available", "faulty"],
+            null,
+            (entry, key) => {
+              if (!["balance", "available", "faulty"].includes(key)) return;
+              return btn(
+                entry[key],
+                "stockSerials",
+                JSON.stringify([entry.location, entry.model, key]),
+                "stockNumber",
+              );
+            },
+          )
         );
       })
       .join("") +
@@ -424,6 +444,79 @@ function showTypeStock(name) {
     btn("Close", "close") +
     "</footer>";
   modal.showModal();
+}
+async function showStockSerials(id) {
+  const [location, model, key] = JSON.parse(id);
+  const item = data.models.find((x) => x.model === model);
+  const { records } = await api({ action: "stockSerials", location, model });
+  if (!modal.open) return;
+  const selected = data.locationStock.find(
+    (x) => x.model === model && x.location === location,
+  );
+  modal.innerHTML =
+    '<div class="typeStock"><h2>Serial numbers</h2><p>' +
+    esc(modelLabel(model)) +
+    " · " +
+    esc(location) +
+    '</p><div class="row">' +
+    f("serialSearch", "search", "", true, "Search serial numbers") +
+    f(
+      "scope",
+      [
+        ["all", "All recorded"],
+        ["balance", "Balance"],
+        ["available", "Unreserved serials"],
+        ["faulty", "Faulty"],
+        ["received", "Received"],
+      ],
+      key,
+      false,
+      "Show",
+    ) +
+    '</div><p id="serialSummary" aria-live="polite"></p><div id="serialResults"></div></div><footer class="dialogActions">' +
+    btn("Close", "close") +
+    btn(
+      "Back to stock details",
+      "typeStock",
+      item.type.trim().replace(/\s+/g, " "),
+    ) +
+    "</footer>";
+  const search = modal.querySelector('[name="serialSearch"]'),
+    scope = modal.querySelector('[name="scope"]');
+  function filter() {
+    const query = search.value.trim().toUpperCase();
+    const list = records.filter(
+      (x) =>
+        ({
+          all: true,
+          balance: ["In stock", "Reserved"].includes(x.status),
+          available: x.status === "In stock",
+          faulty: x.status === "Faulty",
+          received: x.status === "Received",
+        })[scope.value],
+    );
+    const results = list.filter((x) => x.serial.toUpperCase().includes(query));
+    const count = selected[scope.value];
+    const note =
+      scope.value === "available" && count < list.length
+        ? " Some reservations have no assigned serial. Available units: " +
+          count +
+          "."
+        : count > list.length
+          ? " " + (count - list.length) + " units have no recorded serial."
+          : "";
+    $("#serialSummary").textContent =
+      results.length + " of " + list.length + " serial numbers." + note;
+    $("#serialResults").innerHTML = results.length
+      ? table(results, ["serial", "entryDate", "condition", "status"])
+      : query
+        ? "No matching serial numbers."
+        : "No serial numbers recorded for this selection.";
+  }
+  search.oninput = scope.onchange = filter;
+  filter();
+  modal.scrollTop = 0;
+  search.focus();
 }
 function typeBalances() {
   const totals = new Map();
@@ -1064,7 +1157,7 @@ function openForm(a, id) {
             (a, b) => a.localeCompare(b),
           ),
         ) +
-        f("date", "date", date()) +
+        f("date", "date", date(), false, "Entry date") +
         f("serials", "area", "", true, "Serial Number (optional)") +
         '<output id="serialCount" aria-live="polite"></output>' +
         note;
@@ -1593,7 +1686,7 @@ function stockLedger(query = "") {
   });
   if (!groups.size) return query ? "" : "<p>No stock entries yet.</p>";
   const headings = [...shared, ...detail]
-    .map((k) => "<th>" + esc(title(k)) + "</th>")
+    .map((k) => "<th>" + esc(k === "date" ? "Entry date" : title(k)) + "</th>")
     .join("");
   let html =
     "<table><thead><tr>" +
@@ -1702,6 +1795,8 @@ document.onclick = async (e) => {
       case "auth":
         auth = id;
         return login();
+      case "stockSerials":
+        return await showStockSerials(id);
       case "typeStock":
         return showTypeStock(id);
       case "nav": {

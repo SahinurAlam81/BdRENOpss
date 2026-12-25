@@ -251,6 +251,29 @@ function api(s, b, key, res) {
         check(item.serials.includes(z), "Not available: " + z);
     }
   }
+  if (a === "stockSerials") {
+    check(inventory);
+    const rows = s.stock.filter(
+      (x) => x.model === b.model && x.location === b.location,
+    );
+    return {
+      records: rows.flatMap((x) =>
+        x.serials.map((serial) => ({
+          serial,
+          entryDate: x.date,
+          condition: x.condition,
+          status:
+            x.condition === "Faulty"
+              ? "Faulty"
+              : allocated.has(serial)
+                ? "Received"
+                : locked.has(serial)
+                  ? "Reserved"
+                  : "In stock",
+        })),
+      ),
+    };
+  }
   if (a === "availability") {
     check(canRequest);
     const own = req(id);
@@ -905,7 +928,8 @@ createServer(async (req, res) => {
       req.headers.cookie?.match(/(?:^|; )sid=([a-f0-9]+)/)?.[1],
       res,
     );
-    if (!["view", "file", "availability"].includes(b.action)) save(state);
+    if (!["view", "file", "availability", "stockSerials"].includes(b.action))
+      save(state);
     db.exec("commit");
     if (out.data) {
       res.setHeader("Content-Type", out.type);

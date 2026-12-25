@@ -508,3 +508,20 @@ dialog:has(.typeStock) {
 .typeStock table {
   margin-bottom: 16px;
 }
+.stockNumber {
+  background: #e3f4ef;
+  min-width: 48px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.stockNumber:hover {
+  background: #c5eade;
+}
+#serialResults {
+  max-height: 45vh;
+  overflow: auto;
+}
+#serialResults th {
+  position: sticky;
+  top: 0;
+}
