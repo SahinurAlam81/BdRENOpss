@@ -1170,44 +1170,54 @@ function render() {
       html =
         box(
           "Accounts",
-          table(
-            data.users.map((x) => ({
-              ...x,
-              permissions:
-                [
-                  (x.id === 1 || x.canRequest) && "Requisition",
-                  (x.id === 1 || x.canStock) && "Stock entry",
-                ]
-                  .filter(Boolean)
-                  .join(", ") || "—",
-              station:
-                x.station ||
-                (x.requestedStation ? "Requested: " + x.requestedStation : ""),
-              status: x.reset
-                ? "Reset requested"
-                : x.active
-                  ? "Active"
-                  : "Inactive / Pending",
-            })),
-            [
-              "name",
-              "username",
-              "email",
-              "phone",
-              "designation",
-              "card",
-              "role",
-              "permissions",
-              "station",
-              "status",
-            ],
-            (x) =>
-              linkFile(x.photo, "Photo") +
-              (x.id !== u.id
-                ? btn("Manage", "user", x.id) +
-                  btn("Delete", "deleteUser", x.id, "danger")
-                : ""),
-          ),
+          searchBar("Search by name, username or station") +
+            '<div id="accountResults">' +
+            table(
+              data.users.map((x) => ({
+                ...x,
+                permissions:
+                  [
+                    (x.id === 1 || x.canRequest) && "Requisition",
+                    (x.id === 1 || x.canStock) && "Stock entry",
+                  ]
+                    .filter(Boolean)
+                    .join(", ") || "—",
+                station:
+                  x.station ||
+                  (x.requestedStation
+                    ? "Requested: " + x.requestedStation
+                    : ""),
+                status: x.reset
+                  ? "Reset requested"
+                  : x.active
+                    ? "Active"
+                    : "Inactive / Pending",
+              })),
+              [
+                "actions",
+                "name",
+                "station",
+                "username",
+                "role",
+                "permissions",
+                "status",
+                "email",
+                "phone",
+                "designation",
+                "card",
+                "photo",
+              ],
+              null,
+              (x, key) => {
+                if (key === "photo") return linkFile(x.photo, "Photo");
+                if (key === "actions")
+                  return x.id === u.id
+                    ? "<small>Your account</small>"
+                    : btn("Manage", "user", x.id) +
+                        btn("Delete", "deleteUser", x.id, "danger");
+              },
+            ) +
+            "</div>",
         ) +
         box(
           "Stations",
@@ -1235,6 +1245,10 @@ function render() {
     case "Reports":
       html = reports(store);
   }
+  const accountQuery =
+    page === "Administration" && $("#accountResults")
+      ? main.querySelector('[name="query"]').value
+      : "";
   main.innerHTML =
     "<aside>" +
     brand +
@@ -1256,6 +1270,10 @@ function render() {
       : "") +
     html +
     "</section>";
+  if (accountQuery) {
+    main.querySelector('[name="query"]').value = accountQuery;
+    searchRows(accountQuery);
+  }
   for (const avatar of document.querySelectorAll(".avatar[data-photo]")) {
     if (!avatar.dataset.photo) continue;
     api({ action: "file", id: avatar.dataset.photo })
@@ -2316,6 +2334,19 @@ function searchRows(value) {
   const stock = $("#stockResults");
   if (stock) stock.innerHTML = stockLedger(query);
   let count = stock ? stock.querySelectorAll("tbody tr").length : 0;
+  const accounts = $("#accountResults");
+  if (accounts) {
+    accounts.scrollLeft = 0;
+    accounts.querySelectorAll("tbody tr").forEach((row, i) => {
+      const person = data.users[i];
+      row.hidden = ![
+        person.name,
+        person.username,
+        person.station || person.requestedStation,
+      ].some((v) => (v || "").toLowerCase().includes(query));
+      if (!row.hidden) count++;
+    });
+  }
   for (const row of document.querySelectorAll(".person")) {
     const fields = [
       row.querySelector("strong"),

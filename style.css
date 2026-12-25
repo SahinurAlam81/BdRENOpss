@@ -681,3 +681,32 @@ dialog:has(.reqSheet) {
     height: 46px;
   }
 }
+
+#accountResults {
+  overflow-x: auto;
+}
+#accountResults :is(td, th):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  box-shadow: 1px 0 #d4dfea;
+}
+#accountResults td:first-child {
+  background: white;
+  white-space: nowrap;
+}
+#accountResults td:nth-child(2),
+#accountResults td:nth-child(3) {
+  min-width: 140px;
+}
+@media (max-width: 600px) {
+  #accountResults td:first-child {
+    white-space: normal;
+    min-width: 104px;
+  }
+  #accountResults td:first-child button {
+    display: block;
+    width: 100%;
+    margin: 3px 0;
+  }
+}
