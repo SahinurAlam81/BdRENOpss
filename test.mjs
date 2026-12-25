@@ -345,6 +345,17 @@ try {
   });
   await send(7, "work", { ...ongoing, start: date + "T11:35" });
   assert.equal((await send(7, "view")).work.length, 3);
+  const activeTask = (await send(7, "view")).work.at(-1);
+  await assert.rejects(send(8, "finishWork", { id: activeTask.id }));
+  await send(7, "finishWork", { id: activeTask.id, end: "2000-01-01T00:00" });
+  const finished = (await send(7, "view")).work.at(-1);
+  assert.equal(finished.status, "Completed");
+  assert.equal(finished.history.at(-1).status, "Ongoing");
+  assert.equal(
+    finished.end,
+    new Date(Date.parse(finished.at) + 6 * 3600000).toISOString().slice(0, 16),
+  );
+  await assert.rejects(send(7, "finishWork", { id: activeTask.id }));
   const team = (await send(7, "view")).team;
   assert.equal(team.flatMap((g) => g.members).length, 11);
   assert.equal(team[0].title, "General Manager (GM)");

@@ -1172,6 +1172,36 @@ function api(s, b, key, res) {
       )
         req(c.req).status = "Completed";
       break;
+    case "finishWork": {
+      const task = s.work[id - 1];
+      check(
+        task && task.owner === u.id && task.status === "Ongoing",
+        "Only your own ongoing task can be finished.",
+      );
+      const end = new Date(stamp.at)
+        .toLocaleString("sv-SE", { timeZone: "Asia/Dhaka", hourCycle: "h23" })
+        .slice(0, 16)
+        .replace(" ", "T");
+      check(end >= task.start, "This task has not started yet.");
+      check(
+        !s.work.some(
+          (y) =>
+            y.owner === u.id &&
+            y.id !== id &&
+            y.start < end &&
+            (!y.end || y.end > task.start),
+        ),
+        "Finish time overlaps another task.",
+      );
+      s.work[id - 1] = {
+        ...task,
+        ...stamp,
+        status: "Completed",
+        end,
+        history: [...task.history, { ...task, history: undefined }],
+      };
+      break;
+    }
     case "work": {
       const f = fields("title", "description", "start", "type", "status"),
         date = f.start.slice(0, 10),
@@ -1192,7 +1222,13 @@ function api(s, b, key, res) {
       };
       check(
         validTime(f.start) &&
-          (ongoing || (validTime(f.end) && f.end > f.start)),
+          (ongoing ||
+            (validTime(f.end) &&
+              (f.end > f.start ||
+                (old?.status === "Completed" &&
+                  old.start === f.start &&
+                  old.end === f.end &&
+                  f.start === f.end)))),
         "Enter valid Dhaka times. End time must be after start time.",
       );
       const conflict = s.work.find(

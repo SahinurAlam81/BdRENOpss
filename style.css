@@ -735,3 +735,29 @@ dialog:has(.reqSheet) {
 #workDuration.invalid {
   color: #a32a1e;
 }
+.clockInput {
+  border: 0;
+  padding: 0;
+  margin: 14px 0;
+}
+.clockInput legend {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.clockParts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 6px;
+}
+.clockParts select {
+  padding: 10px 4px;
+}
+.workTime .row > .clockInput {
+  min-width: min(100%, 220px);
+}
+.finishTask {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

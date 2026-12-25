@@ -285,6 +285,7 @@ function modelLabel(key, short = false) {
 }
 function cellValue(x, k, cols) {
   if (k === "at") return time(x[k]);
+  if (k === "start" || k === "end") return clock12(x[k]);
   if (k === "model") return modelLabel(x.model, cols.includes("brand"));
   return x[k];
 }
@@ -353,6 +354,71 @@ const dhakaMinute = () =>
       hourCycle: "h23",
     })
     .replace(" ", "T");
+function clock12(value) {
+  if (typeof value !== "string") return value;
+  return value.replace(
+    /^(?:(\d{4}-\d{2}-\d{2})[T ])?(\d{2}):(\d{2})$/,
+    (_, day, h, m) =>
+      (day ? day + " " : "") +
+      (+h % 12 || 12) +
+      ":" +
+      m +
+      (+h < 12 ? " AM" : " PM"),
+  );
+}
+function workTimeField(key, value) {
+  const label = key === "start" ? "Start Time" : "End Time";
+  const h = Number(value.slice(11, 13));
+  const options = (count, base, selected) =>
+    Array.from(
+      { length: count },
+      (_, i) =>
+        "<option " +
+        (i + base === selected ? "selected" : "") +
+        ">" +
+        String(i + base).padStart(2, "0") +
+        "</option>",
+    ).join("");
+  return (
+    '<fieldset class="clockInput"><legend>' +
+    label +
+    '</legend><input type="hidden" name="' +
+    key +
+    '"><div id="' +
+    key +
+    'Parts">' +
+    '<input aria-label="' +
+    label +
+    ' date" required type="date" value="' +
+    (value.slice(0, 10) || date()) +
+    '">' +
+    '<div class="clockParts"><select required aria-label="' +
+    label +
+    ' hour"><option value="">HH</option>' +
+    options(12, 1, value ? h % 12 || 12 : null) +
+    '</select><select required aria-label="' +
+    label +
+    ' minute">' +
+    options(60, 0, Number(value.slice(14, 16))) +
+    '</select><select aria-label="' +
+    label +
+    ' AM or PM"><option>AM</option><option ' +
+    (h >= 12 ? "selected" : "") +
+    ">PM</option></select></div></div>" +
+    (key === "end" ? '<span id="workContinue" hidden>Continue</span>' : "") +
+    "</fieldset>"
+  );
+}
+function readClock(key, disabled) {
+  const parts = $("#" + key + "Parts");
+  parts.hidden = disabled;
+  const controls = parts.querySelectorAll("input,select");
+  for (const field of controls) field.disabled = disabled;
+  const [day, hour, minute, period] = controls;
+  if (disabled || !day.value || !hour.value) return "";
+  const h = (Number(hour.value) % 12) + (period.value === "PM" ? 12 : 0);
+  return day.value + "T" + String(h).padStart(2, "0") + ":" + minute.value;
+}
 function durationText(minutes) {
   return (
     Math.floor(minutes / 60) +
@@ -363,6 +429,7 @@ function durationText(minutes) {
 }
 function workDuration(start, end) {
   if (!end) return "—";
+  if (start === end) return "< 1 min";
   return durationText(
     (Date.parse(end + "+06:00") - Date.parse(start + "+06:00")) / 60000,
   );
@@ -380,7 +447,12 @@ function setupWorkTimes(id) {
   const clock = $("#dhakaClock"),
     out = $("#workDuration");
   const tick = () => {
-    clock.textContent = "Dhaka, Bangladesh · " + time();
+    clock.textContent =
+      "Dhaka, Bangladesh · " +
+      new Date().toLocaleString("en-US", {
+        timeZone: "Asia/Dhaka",
+        hour12: true,
+      });
   };
   tick();
   const timer = setInterval(tick, 1000);
@@ -388,8 +460,8 @@ function setupWorkTimes(id) {
   function update() {
     const open = status.value === "Ongoing";
     end.disabled = open;
-    end.required = !open;
-    end.hidden = open;
+    start.value = readClock("start", false);
+    end.value = readClock("end", open);
     $("#workContinue").hidden = !open;
     const a = start.value,
       b = open ? "" : end.value;
@@ -404,23 +476,29 @@ function setupWorkTimes(id) {
           (!x.end || x.end > a),
       );
     const error =
-      a && b && b <= a
+      a &&
+      b &&
+      b <= a &&
+      !(
+        a === b &&
+        data.work.some((x) => x.id === id && x.start === a && x.end === b)
+      )
         ? "End time must be after start time."
         : conflict
           ? "Time overlaps with " +
             conflict.title +
             " (" +
-            conflict.start.replace("T", " ") +
+            clock12(conflict.start) +
             " – " +
-            (conflict.end?.replace("T", " ") || "Continue") +
+            (clock12(conflict.end) || "Continue") +
             "). Edit the existing task or choose another time."
           : "";
-    start.setCustomValidity(error);
+    $("#startParts input").setCustomValidity(error);
     out.classList.toggle("invalid", !!error);
     out.textContent =
       error ||
       (open
-        ? "Ongoing · Edit this task and select Completed to enter its end time."
+        ? "Use Finish beside Ongoing to stop at the current Dhaka time."
         : a && b
           ? "Duration: " + workDuration(a, b)
           : "Enter start and end times to see duration.");
@@ -441,6 +519,12 @@ const workCols = [
   "status",
   "warning",
 ];
+const workCell = (x, k) =>
+  k === "status" && x.owner === u.id && x.status === "Ongoing"
+    ? '<div class="finishTask">Ongoing ' +
+      btn("Finish", "finishWork", x.id, "primary") +
+      "</div>"
+    : undefined;
 const workActs = (x) =>
   btn("History", "workInfo", x.id) +
   linkFile(x.file) +
@@ -1048,6 +1132,7 @@ function render() {
               w.slice(-5).reverse(),
               ["date", "actor", "title", "duration", "status"],
               workActs,
+              workCell,
             ),
         );
       break;
@@ -1185,6 +1270,7 @@ function render() {
             filters.today ? w.filter((x) => x.date === date()) : w,
             workCols,
             workActs,
+            workCell,
           ),
         );
       break;
@@ -1815,16 +1901,8 @@ function openForm(a, id) {
         ) +
         '<div class="workTime"><strong id="dhakaClock"></strong>' +
         row(
-          f(
-            "start",
-            "datetime-local",
-            w.start || dhakaMinute(),
-            false,
-            "Start Time",
-          ),
-          '<label>End Time<input name="end" type="datetime-local" value="' +
-            esc(w.end || "") +
-            '"><span id="workContinue" hidden>Continue</span></label>',
+          workTimeField("start", w.start || dhakaMinute()),
+          workTimeField("end", w.end || ""),
         ) +
         '<output id="workDuration" aria-live="polite"></output></div>' +
         f("title", "text", w.title) +
@@ -1912,7 +1990,14 @@ function openForm(a, id) {
           esc(
             JSON.stringify(
               details,
-              (k, v) => (k === "at" ? time(v) : k === "file" ? undefined : v),
+              (k, v) =>
+                k === "at"
+                  ? time(v)
+                  : k === "file"
+                    ? undefined
+                    : k === "start" || k === "end"
+                      ? clock12(v)
+                      : v,
               2,
             ),
           ) +
@@ -2293,7 +2378,7 @@ function reports(store) {
         "</p>" +
         btn("Excel", "excel") +
         btn("Print / PDF", "pdf") +
-        table(rows, cols, act),
+        table(rows, cols, act, i === 0 ? workCell : undefined),
     )
   );
 }
@@ -2501,6 +2586,17 @@ document.onclick = async (e) => {
       case "auth":
         auth = id;
         return login();
+      case "finishWork": {
+        const button = e.target;
+        button.disabled = true;
+        try {
+          await api({ action: a, id: +id, nonce: crypto.randomUUID() });
+          await refresh();
+        } finally {
+          button.disabled = false;
+        }
+        return;
+      }
       case "stockSerials":
         return await showStockSerials(id);
       case "previewApprovals":
