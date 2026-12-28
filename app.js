@@ -1497,68 +1497,120 @@ function render() {
 const models = () => data.models.map((x) => x.model),
   stations = () => data.stations.map((x) => x.name);
 let sources = [];
-function updateLines() {
+// Keep the catalogue key as the submitted model. Each key identifies one
+// model, brand and type even when the visible model name is shared.
+const modelGroup = (m) => JSON.stringify([m.modelName || m.model, m.brand]);
+function updateLines(changed) {
   const form = modal.querySelector('form[data-action="request"]');
   if (!form) return;
-  const source = sources.find(
-    (x) => x.location === form.elements.namedItem("from").value,
+  const source = sources.find((x) => x.location === form.elements.from.value);
+  const available = new Map(
+    (source?.items || []).filter((x) => x.available > 0).map((x) => [x.model, x]),
   );
+  const catalogue = data.models.filter((m) => available.has(m.model));
   for (const row of form.querySelectorAll(".line")) {
-    const model = row.querySelector("select").value,
-      item = source?.items.find((x) => x.model === model);
-    const serial = row.querySelector("textarea"),
-      qty = row.querySelector("input"),
-      out = row.querySelector("output");
-    const ids = serial.value
-      .toUpperCase()
-      .split(/[\s,]+/)
-      .filter(Boolean);
+    if (changed && changed.name !== "from" && !row.contains(changed)) continue;
+    const group = row.querySelector('[name="equipmentModel"]'),
+      type = row.querySelector('[name="model"]'),
+      serial = row.querySelector("textarea"),
+      qty = row.querySelector('[name="qty"]'),
+      out = row.querySelector("output"),
+      picker = row.querySelector(".serialPicker"),
+      search = picker.querySelector('[type="search"]'),
+      list = picker.querySelector(".serialOptions");
+    const first = row.dataset.location === undefined;
+    const locationChanged = row.dataset.location !== form.elements.from.value;
+    if (locationChanged) {
+      const previous = group.value || row.dataset.group;
+      const groups = new Map(catalogue.map((m) => [
+        modelGroup(m), [m.modelName || m.model, m.brand].filter(Boolean).join(" · "),
+      ]));
+      group.replaceChildren(new Option(groups.size ? "Select equipment model" : "No available stock", ""));
+      for (const [key, label] of groups) group.add(new Option(label, key));
+      group.value = groups.has(previous) ? previous : "";
+      row.dataset.location = form.elements.from.value;
+    }
+    if (locationChanged || changed === group) {
+      const previous = first ? row.dataset.model : type.value;
+      const variants = catalogue.filter((m) => modelGroup(m) === group.value);
+      type.replaceChildren(new Option("Select equipment type", ""));
+      for (const m of variants) type.add(new Option(m.type, m.model));
+      type.value = variants.some((m) => m.model === previous) ? previous : "";
+    }
+    const item = available.get(type.value);
+    if (locationChanged || changed === group || changed === type) {
+      if (!first) {
+        serial.value = "";
+        qty.value = "";
+      }
+      search.value = "";
+      picker.open = false;
+      list.replaceChildren();
+      const fragment = document.createDocumentFragment();
+      for (const id of item?.serials || []) {
+        const option = document.createElement("label");
+        const check = document.createElement("input");
+        check.type = "checkbox";
+        check.value = id;
+        option.append(check, id);
+        fragment.append(option);
+      }
+      list.append(fragment);
+      picker.hidden = !item?.serials.length;
+    }
+    let ids = serial.value.toUpperCase().split(/[\s,]+/).filter(Boolean);
+    if (changed?.type === "checkbox") {
+      ids = ids.filter((id) => id !== changed.value);
+      if (changed.checked) ids.push(changed.value);
+      serial.value = ids.join(", ");
+    }
+    const selected = new Set(ids);
+    const query = search.value.trim().toUpperCase();
+    let matches = 0, picked = 0;
+    for (const check of list.querySelectorAll("input")) {
+      check.checked = selected.has(check.value);
+      if (check.checked) picked++;
+      check.disabled = !check.checked && ids.length >= Math.min(100, item.available);
+      check.parentElement.hidden = !check.value.includes(query);
+      if (!check.parentElement.hidden) matches++;
+    }
+    picker.querySelector("summary").textContent =
+      "Serial Number · " + picked + " selected / " + (item?.serials.length || 0) + " available";
+    picker.querySelector("small").hidden = matches > 0;
     if (ids.length) qty.value = ids.length;
     else if (qty.readOnly) qty.value = "";
     qty.readOnly = !!ids.length;
-    const invalid = ids.filter((z) => !item?.serials.includes(z));
-    const available = Math.max(0, item?.available || 0);
-    const error = !model
-      ? ""
-      : invalid.length
-        ? "Not available: " + invalid.join(", ")
-        : new Set(ids).size !== ids.length
-          ? "Duplicate serial number"
-          : ids.length > 100
-            ? "Maximum 100 serial numbers"
-            : !available || Number(qty.value) > available
-              ? "Not available"
-              : "";
+    const valid = new Set(item?.serials);
+    const invalid = ids.filter((id) => !valid.has(id));
+    const error = !item ? "" :
+      invalid.length ? "Not available: " + invalid.join(", ") :
+      selected.size !== ids.length ? "Duplicate serial number" :
+      ids.length > 100 ? "Maximum 100 serial numbers" :
+      Number(qty.value) > item.available ? "Not available" : "";
     serial.setCustomValidity(error);
-    out.textContent = model
-      ? "Available stock: " + available + (error ? " · " + error : "")
-      : "Select an equipment model";
+    out.textContent = item
+      ? "Available stock: " + item.available + (error ? " · " + error : "")
+      : group.value ? "Select an equipment type" : "Select an equipment model";
     out.classList.toggle("invalid", !!error);
   }
 }
-const line = (l = {}) =>
-  '<div class="row line">' +
-  f(
-    "model",
-    [
-      ["", "Select equipment model"],
-      ...data.models.map((m) => [m.model, modelLabel(m.model)]),
-    ],
-    l.model,
-    false,
-    "Equipment model",
-  ) +
-  '<output aria-live="polite"></output>' +
-  f(
-    "requestedSerials",
-    "area",
-    l.serials?.join(", "),
-    true,
-    "Serial Number (optional)",
-  ) +
-  f("qty", "number", l.qty) +
-  btn("Remove", "remove") +
-  "</div>";
+function line(l = {}) {
+  const m = data.models.find((x) => x.model === l.model);
+  return (
+    '<div class="row line" data-model="' + esc(l.model) +
+    '" data-group="' + esc(m ? modelGroup(m) : "") + '">' +
+    f("equipmentModel", [], "", false, "Equipment model") +
+    f("model", [], "", false, "Equipment type") +
+    '<output aria-live="polite"></output>' +
+    '<details class="serialPicker" hidden><summary></summary>' +
+    '<input type="search" aria-label="Search serial numbers" placeholder="Search serial numbers">' +
+    '<div class="serialOptions"></div><small hidden>No matching serial numbers</small></details>' +
+    f("requestedSerials", "area", l.serials?.join(", "), true, "Serial Number (optional) · paste or edit") +
+    f("qty", "number", l.qty) +
+    btn("Remove", "remove") +
+    "</div>"
+  );
+}
 const locationField = (value = "") =>
   suggest(
     "location",
@@ -1816,7 +1868,7 @@ function openForm(a, id) {
         '<div id="receiverChoice">' +
         receiverField(r.station, r.receiverId, true) +
         "</div>" +
-        "<h3>Equipment</h3><small>Choose a model with its brand and type. If specifying serials, enter one per unit.</small>" +
+        "<h3>Equipment</h3><small>Choose a model and type from this store. Select serial numbers from the list or paste them below.</small>" +
         (!models().length
           ? "<p>Add a model under Administration → Catalogue before submitting.</p>"
           : "") +
@@ -2586,7 +2638,7 @@ function searchRows(value) {
     : "";
 }
 document.oninput = (e) => {
-  if (e.target.closest("#lines") || e.target.name === "from") updateLines();
+  if (e.target.closest("#lines") || e.target.name === "from") updateLines(e.target);
   if (e.target.name === "query") return searchRows(e.target.value);
   if ($("#serialCount") && ["serials", "qty"].includes(e.target.name)) {
     const { serials, qty } = e.target.form.elements;

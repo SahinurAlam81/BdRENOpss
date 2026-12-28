@@ -768,3 +768,45 @@ dialog:has(.reqSheet) {
   white-space: nowrap;
   color: #087967;
 }
+#lines .line > label:has(select) {
+  flex: 1 1 190px;
+}
+.serialPicker {
+  flex: 1 1 100%;
+  border: 1px solid #c5d6df;
+  border-radius: 9px;
+  background: white;
+  padding: 12px;
+  min-width: 0;
+}
+.serialPicker summary {
+  cursor: pointer;
+  color: #096354;
+  font-weight: 600;
+}
+.serialPicker[open] summary {
+  margin-bottom: 10px;
+}
+.serialOptions {
+  max-height: 205px;
+  overflow: auto;
+}
+#lines .serialOptions label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 4px;
+  cursor: pointer;
+  border-bottom: 1px solid #edf1f4;
+  overflow-wrap: anywhere;
+}
+#lines .serialOptions input {
+  width: 17px;
+  height: 17px;
+  accent-color: #087967;
+  flex-shrink: 0;
+}
+#lines .serialOptions label[hidden],
+#lines .serialPicker[hidden] {
+  display: none;
+}
