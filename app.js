@@ -1763,6 +1763,7 @@ function openForm(a, id) {
         '<label>Paste serial numbers from Excel<textarea id="pasteSerials" placeholder="Paste a column or a range of cells here"></textarea></label>' +
         '<small>Pasting replaces the selection. Clear the box to reset, or adjust individual checkboxes below.</small><div id="pasteResult" role="status"></div>' +
         f("findSerial", "search", "", true, "Search serial numbers") +
+        '<button type="button" id="transferAll">Select All</button>' +
         '<div class="pickSerials">' +
         entry.serials
           .map(
@@ -2169,7 +2170,17 @@ function openForm(a, id) {
     const paste = $("#pasteSerials"),
       result = $("#pasteResult");
     const search = modal.querySelector('[name="findSerial"]');
+    const bulk = $("#transferAll");
+    const list = modal.querySelector(".pickSerials");
+    const eligible = () => picks.filter((p) => !p.disabled && !p.parentElement.hidden);
     const update = () => {
+      const visible = eligible();
+      const all = visible.length && visible.every((p) => p.checked);
+      bulk.disabled = !visible.length;
+      bulk.textContent = search.value.trim()
+        ? (all ? "Clear matches" : "Select All matches")
+        : (all ? "Clear All" : "Select All");
+      list.scrollTop = 0;
       const count = picks.filter((p) => p.checked).length;
       $("#moveCount").textContent =
         count +
@@ -2178,6 +2189,12 @@ function openForm(a, id) {
         " remaining at " +
         entry.location;
       submit.disabled = !count || !paste.validity.valid;
+    };
+    bulk.onclick = () => {
+      const visible = eligible();
+      const select = visible.some((p) => !p.checked);
+      for (const pick of visible) pick.checked = select;
+      update();
     };
     picks.forEach((p) => (p.onchange = update));
     paste.oninput = () => {
@@ -2203,6 +2220,7 @@ function openForm(a, id) {
         p.parentElement.hidden = !p.value
           .toUpperCase()
           .includes(e.target.value.trim().toUpperCase());
+      update();
     };
     update();
   }

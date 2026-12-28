@@ -557,6 +557,7 @@ button.danger {
   accent-color: #087967;
 }
 .pickSerials label:has(:checked) {
+  order: -1;
   background: #e3f4ef;
 }
 #moveCount {
@@ -810,6 +811,7 @@ dialog:has(.reqSheet) {
 #lines .serialPicker[hidden] {
   display: none;
 }
+#transferAll,
 .serialPicker button[data-a="selectSerials"] {
   margin: 8px 0;
   padding: 7px 12px;
