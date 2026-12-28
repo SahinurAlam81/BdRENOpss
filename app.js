@@ -34,7 +34,18 @@ const roles = [
 const title = (k) =>
   ({
     receivedBy: "Received By",
-    receiverId: "Receive by (NMSS)",
+    sent: "Dispatched",
+    corrections: "Stock entry history",
+    issue: "Report an issue",
+    receive: "Receive equipment",
+    work: "Daily work entry",
+    review: "Review requisition",
+    stock: "Stock entry",
+    correct: "Edit stock entry",
+    profile: "Update profile",
+    assign: "Assign a reviewer",
+    requestedStation: "Requested station",
+    receiverId: "Designated receiver (NMSS)",
     receiverName: "Assigned NMSS",
     assignReceiver: "Assign NMSS",
     serial: "Serial Number",
@@ -44,7 +55,7 @@ const title = (k) =>
     qty: "Quantity",
     serials: "Serial Number",
     id: "Reference",
-    off: "Weekly off days (e.g. Fri Sat)",
+    off: "Days off (e.g., Fri Sat)",
     card: "ID card number",
     confirm: "Confirm password",
     current: "Current password",
@@ -195,7 +206,7 @@ function login() {
   main.innerHTML =
     '<div class="login"><div class="hero">' +
     brand +
-    '<div><div class="eyebrow">OPERATIONS PORTAL</div><h1>BdREN CampusOps</h1><p>Manage equipment, coordinate campus deliveries and record daily work.</p></div><svg viewBox="0 0 620 240">' +
+    '<div><div class="eyebrow">OPERATIONS PORTAL</div><h1>BdREN CampusOps</h1><p>Track inventory, coordinate deliveries, and log your daily work.</p></div><svg viewBox="0 0 620 240">' +
     dots
       .map(([x, y], i) =>
         dots
@@ -230,7 +241,7 @@ function login() {
           '" fill="#74f4da"/></g>',
       )
       .join("") +
-    '</svg><small>Bangladesh Research and Education Network</small></div><div class="auth"><div class="eyebrow">BDREN / CAMPUSNET</div><h1>' +
+    '</svg><small>Bangladesh Research and Education Network</small></div><div class="auth"><div class="eyebrow">BdREN CampusOps</div><h1>' +
     (register
       ? "Request access"
       : forgot
@@ -238,10 +249,10 @@ function login() {
         : "Welcome back") +
     "</h1><p>" +
     (register
-      ? "An administrator will review your profile."
+      ? "An administrator must approve your account before you can sign in."
       : forgot
-        ? "Request a reset from your administrator."
-        : "Sign in to your BdREN CampusOps workspace.") +
+        ? "Enter your username and email to request a password reset."
+        : "Sign in with your username and password.") +
     "</p>" +
     form(
       auth,
@@ -283,7 +294,21 @@ function modelLabel(key, short = false) {
   const name = item.modelName || item.model;
   return short ? name : [name, item.brand, item.type].join(" · ");
 }
+// Preserve stored values and filter keys while showing readable labels.
+function displayTerm(value) {
+  switch (value) {
+    case "Over Duty": return "Overtime";
+    case "Duty Time": return "Regular hours";
+    case "Off Day": return "Day off";
+    case "Used-good": return "Used (good condition)";
+    case "Awaiting NMSS verification": return "Awaiting NMSS receipt";
+    case "Partially verified": return "Partially received";
+    default: return value;
+  }
+}
 function cellValue(x, k, cols) {
+  if (k === "condition" || k === "status" || (k === "type" && x.start))
+    return displayTerm(x[k]);
   if (k === "at") return time(x[k]);
   if (k === "start" || k === "end") return clock12(x[k]);
   if (k === "model") return modelLabel(x.model, cols.includes("brand"));
@@ -314,7 +339,7 @@ const table = (rows, cols, actions, renderCell) =>
       "</tbody></table>"
     : "<p>No records to display.</p>";
 const reqStatus = (x) =>
-  roles.slice(1, 4).includes(x.status) ? "Pending " + x.status : x.status;
+  roles.slice(1, 4).includes(x.status) ? "Pending " + x.status : displayTerm(x.status);
 const requestRows = () =>
   data.requests.map((x) => ({
     ...x,
@@ -334,13 +359,13 @@ const deliveries = () =>
     ].join(", "),
     pending: x.qty - x.received,
     status:
-      x.qty === x.received ? "Dispatched & received" : "Awaiting NMSS receipt",
+      x.qty === x.received ? "Dispatched and received" : "Awaiting NMSS receipt",
   }));
 const challans = () =>
   data.challans.map((x) => ({
     ...x,
     receivedBy: x.actor,
-    status: x.signed ? "Challan Received" : "Signed Challan Pending",
+    status: x.signed ? "Signed challan received" : "Signed challan pending",
   }));
 const dhakaMinute = () =>
   new Date()
@@ -510,7 +535,7 @@ function setupWorkTimes(id) {
       )
         ? "End time must be after start time."
         : conflict
-          ? "Time overlaps with " +
+          ? "This time overlaps with " +
             conflict.title +
             " (" +
             clock12(conflict.start) +
@@ -523,10 +548,10 @@ function setupWorkTimes(id) {
     out.textContent =
       error ||
       (open
-        ? "Use Finish beside Ongoing to stop at the current Dhaka time."
+        ? "Select Finish beside an ongoing task to record the current time in Dhaka."
         : a && b
           ? "Duration: " + workDuration(a, b)
-          : "Enter start and end times to see duration.");
+          : "Enter the start and end times to see the duration.");
   }
   form.addEventListener("input", update);
   form.addEventListener("change", update);
@@ -576,18 +601,18 @@ function receiverField(station, selected = "", optional = false) {
           !station
             ? "Choose a destination first"
             : people.length
-              ? "Select NMSS receiver"
-              : "No active NMSS at this station",
+              ? "Select an NMSS receiver"
+              : "No active NMSS accounts at this station",
         ],
         ...people.map((x) => [x.id, x.name + " · " + x.username]),
       ],
       selected,
       false,
-      "Receive by (NMSS)",
+      "Designated receiver (NMSS)",
       optional,
     ) +
     (station && !people.length
-      ? "<small>Ask Admin to activate an NMSS account at this university or station.</small>"
+      ? "<small>Ask an administrator to activate an NMSS account at this university or station.</small>"
       : "")
   );
 }
@@ -632,13 +657,13 @@ function approverField(role, owner, optional = false, preview = false) {
           .join("")
       : "<small>No eligible " +
         label +
-        ". Activate an account with this role under Administration → Accounts.</small>") +
+        " is available. Ask an administrator to activate an account with this role.</small>") +
     "</fieldset>"
   );
 }
 function previewApprovals() {
   modal.innerHTML =
-    "<h2>Approval lists</h2><p>Preview only. Selecting names here does not send or approve a requisition. In a live request the requester is excluded.</p>" +
+    "<h2>Approval lists</h2><p>Preview only. Selecting names here does not send or approve a requisition. When you submit a requisition, your own name is excluded.</p>" +
     ["Manager", "GM", "Procurement"]
       .map((role, i) =>
         box(
@@ -715,7 +740,7 @@ function requisitionSheet(r) {
     esc(r.from) +
     "<br>To: " +
     esc(r.station) +
-    "<br>Receive by (NMSS): " +
+    "<br>Designated receiver (NMSS): " +
     esc(r.receiverName || "Unassigned") +
     "</p><p><strong>Purpose</strong><br>" +
     esc(r.purpose) +
@@ -746,7 +771,9 @@ function eventsFor(r, passes, docs) {
   return [
     ...r.decisions.map((x) => ({
       ...x,
-      description: x.decision + (x.forwardedTo ? " → " + x.forwardedTo : ""),
+      description:
+        ({ Submit: "Submitted", Approve: "Approved", Return: "Returned", Reject: "Rejected" }[x.decision] || x.decision) +
+        (x.forwardedTo ? " → " + x.forwardedTo : ""),
     })),
     ...passes.flatMap((x) =>
       x.issues.map((y) => ({ ...y, description: "Issue: " + y.note })),
@@ -1015,14 +1042,14 @@ async function showStockSerials(id) {
     const count = selected[scope.value];
     const note =
       scope.value === "available" && count < list.length
-        ? " Some reservations have no assigned serial. Available units: " +
+        ? " Some reserved units have no assigned serial number. Available units: " +
           count +
           "."
         : count > list.length
-          ? " " + (count - list.length) + " units have no recorded serial."
+          ? " " + (count - list.length) + (count - list.length === 1 ? " unit has no recorded serial number." : " units have no recorded serial numbers.")
           : "";
     $("#serialSummary").textContent =
-      results.length + " of " + list.length + " serial numbers." + note;
+      results.length + " of " + list.length + (list.length === 1 ? " serial number." : " serial numbers.") + note;
     $("#serialResults").innerHTML = results.length
       ? table(results, ["serial", "entryDate", "condition", "status"])
       : query
@@ -1171,8 +1198,8 @@ function render() {
       html =
         (u.canStock ? add("Stock entry", "stock") : "") +
         box(
-          "Receipt-based usable balance",
-          "<p>Final approval reduces Available. Device Receive reduces Balance. Admins can correct mistakes with Edit.</p>" +
+          "Stock balance",
+          "<p>Final approval reserves the requested units and reduces available stock. When NMSS receives the devices, both the reserved quantity and the stock balance decrease.</p>" +
             table(data.stock, [
               "model",
               "balance",
@@ -1183,7 +1210,7 @@ function render() {
         ) +
         box(
           "Stock entries and adjustments",
-          searchBar("Search model, brand, type, serial number or location") +
+          searchBar("Search by model, brand, type, serial number, or location") +
             '<div id="stockResults">' +
             stockLedger() +
             "</div>",
@@ -1594,7 +1621,7 @@ function updateLines(changed) {
     bulk.disabled = !matches.length || (!clear && !room);
     bulk.textContent = clear ? (query ? "Clear matches" : "Clear All")
       : remaining > room ? "Select up to " + limit
-      : query ? "Select All matches" : "Select All";
+      : query ? "Select all matches" : "Select All";
     const checks = Array.from(list.querySelectorAll("input"));
     let picked = 0;
     for (const check of checks) {
@@ -1699,7 +1726,7 @@ function openForm(a, id) {
         (x.id === 1 || x.canRequest ? "checked" : "") +
         '> Create and revise requisitions</label><label><input type="checkbox" name="canStock" ' +
         (x.id === 1 || x.canStock ? "checked" : "") +
-        "> Add stock entries</label><small>Only admins can edit, transfer or delete stock. NMSS receives devices and submits signed challans.</small></fieldset>" +
+        "> Add stock entries</label><small>Only administrators can edit, transfer, or delete stock. NMSS staff receive devices and submit signed challans.</small></fieldset>" +
         (x.requestedStation
           ? "<p>Requested station: " + esc(x.requestedStation) + "</p>"
           : "") +
@@ -1737,7 +1764,7 @@ function openForm(a, id) {
         upload(true) +
         signatureField() +
         ["current", "password", "confirm"]
-          .map((k) => f(k, "password", "", true))
+          .map((k) => f(k, "password", "", true, k === "password" ? "New password" : title(k)))
           .join("");
       break;
     case "model":
@@ -1761,7 +1788,7 @@ function openForm(a, id) {
         locationField("") +
         "<small>Choose or enter the destination store.</small>" +
         '<label>Paste serial numbers from Excel<textarea id="pasteSerials" placeholder="Paste a column or a range of cells here"></textarea></label>' +
-        '<small>Pasting replaces the selection. Clear the box to reset, or adjust individual checkboxes below.</small><div id="pasteResult" role="status"></div>' +
+        '<small>Pasting replaces your selection. Clear the box to start over or adjust the checkboxes below.</small><div id="pasteResult" role="status"></div>' +
         f("findSerial", "search", "", true, "Search serial numbers") +
         '<button type="button" id="transferAll">Select All</button>' +
         '<div class="pickSerials">' +
@@ -1780,7 +1807,7 @@ function openForm(a, id) {
           .join("") +
         '</div><output id="moveCount" aria-live="polite"></output>' +
         f("note", "area", "", false, "Reason for transfer");
-      label = "Transfer selected";
+      label = "Transfer selected devices";
       break;
     }
     case "deleteUser":
@@ -1789,9 +1816,9 @@ function openForm(a, id) {
         esc(x.name) +
         "</strong> · " +
         esc(x.username) +
-        "</p><p>This immediately signs the user out of all devices and removes the account. To return, they must register again and receive Admin approval. Past work and transaction records remain.</p>" +
+        "</p><p>This immediately signs the user out of all devices and removes the account. To return, they must register again and obtain approval from an administrator. Past work and transaction records remain.</p>" +
         f("note", "area", "", true, "Reason for deletion (optional)");
-      label = "Confirm delete";
+      label = "Confirm deletion";
       break;
     case "deleteRequest":
     case "deleteStock": {
@@ -1810,7 +1837,7 @@ function openForm(a, id) {
         ) +
         "</p><p>This removes the record from active lists and keeps its audit history.</p>" +
         f("note", "area", "", false, "Reason for deletion");
-      label = "Confirm delete";
+      label = "Confirm deletion";
       break;
     }
     case "correct": {
@@ -1819,7 +1846,7 @@ function openForm(a, id) {
         "<p>" +
         (entry.qty < 0
           ? "Reduction amount (positive units)"
-          : "Changing location moves this entire entry. Reserved and received units are protected.") +
+          : "Changing the location moves all devices in this entry. Reserved and received units are protected.") +
         "</p>" +
         f(
           "model",
@@ -1866,7 +1893,7 @@ function openForm(a, id) {
           ]),
         ) +
         "</div>" +
-        row(qty, f("condition", ["New", "Used-good", "Faulty"])) +
+        row(qty, f("condition", ["New", ["Used-good", "Used (good condition)"], "Faulty"])) +
         locationField() +
         f("date", "date", date(), false, "Entry date") +
         f("serials", "area", "", true, "Serial Number (optional)") +
@@ -1893,7 +1920,7 @@ function openForm(a, id) {
               "tel",
               r.phone || "",
               false,
-              "Requester phone for challan",
+              "Phone number for the delivery challan",
             )) +
         f(
           "from",
@@ -1908,7 +1935,7 @@ function openForm(a, id) {
         '<div id="receiverChoice">' +
         receiverField(r.station, r.receiverId, true) +
         "</div>" +
-        "<h3>Equipment</h3><small>Choose a model and type from this store. Select serial numbers from the list or paste them below.</small>" +
+        "<h3>Equipment</h3><small>Choose a model and equipment type from the selected store. Select serial numbers from the list or paste them below.</small>" +
         (!models().length
           ? "<p>Add a model under Administration → Catalogue before submitting.</p>"
           : "") +
@@ -1920,7 +1947,7 @@ function openForm(a, id) {
         f("note", "area", r.note, true) +
         signatureField() +
         documentsFor(r) +
-        '<label>University emails, request letters and supporting files<input type="file" name="docs" multiple accept=".pdf,.jpg,.jpeg,.png"></label><small>PDF, JPG or PNG · up to 10 files, 5 MB total per save. Existing attachments are retained.</small>';
+        '<label>University emails, request letters, and supporting files<input type="file" name="docs" multiple accept=".pdf,.jpg,.jpeg,.png"></label><small>PDF, JPG or PNG · up to 10 files, 5 MB total per save. Existing attachments are retained.</small>';
       break;
     case "assignReceiver":
       label = "Assign NMSS";
@@ -1954,7 +1981,7 @@ function openForm(a, id) {
                 ),
               )
               .join("") +
-            "<small>Approval generates a Gate Pass for each line and sends it to the destination NMSS.</small>"
+            "<small>Approval generates a gate pass for each equipment line. The assigned NMSS receiver will see the delivery.</small>"
           : approverField(
               u.role === "Manager" ? "GM" : "Procurement",
               r.owner,
@@ -1992,7 +2019,7 @@ function openForm(a, id) {
               "Equipment model",
             )
           : "") +
-        '<label>Device Picture · device or box (JPG/PNG up to 5 MB)<input required type="file" name="file" accept="image/png,image/jpeg"></label>' +
+        '<label>Device Picture · Upload a photo of the device or its box (JPG or PNG, up to 5 MB).<input required type="file" name="file" accept="image/png,image/jpeg"></label>' +
         f(
           "serials",
           "area",
@@ -2006,11 +2033,11 @@ function openForm(a, id) {
       break;
     }
     case "issue":
-      h = f("note", "area", "", false, "Describe mismatch or damage");
+      h = f("note", "area", "", false, "Describe the mismatch or damage");
       break;
     case "sign":
       h =
-        "<p>Upload the university-signed copy for CH-" +
+        "<p>Upload the copy signed by the university for CH-" +
         id +
         ".</p>" +
         upload(false, true);
@@ -2021,7 +2048,7 @@ function openForm(a, id) {
         esc(u.name + " · " + (w.station || u.station)) +
         table(u.schedule, ["date", "start", "end", "off"]) +
         row(
-          f("type", ["Duty Time", "Over Duty", "Off Day"], w.type),
+          f("type", ["Duty Time", "Over Duty", "Off Day"].map((v) => [v, displayTerm(v)]), w.type),
           f("status", ["Completed", "Ongoing", "Pending"], w.status),
         ) +
         '<div class="workTime"><strong id="dhakaClock"></strong>' +
@@ -2178,7 +2205,7 @@ function openForm(a, id) {
       const all = visible.length && visible.every((p) => p.checked);
       bulk.disabled = !visible.length;
       bulk.textContent = search.value.trim()
-        ? (all ? "Clear matches" : "Select All matches")
+        ? (all ? "Clear matches" : "Select all matches")
         : (all ? "Clear All" : "Select All");
       list.scrollTop = 0;
       const count = picks.filter((p) => p.checked).length;
@@ -2253,17 +2280,17 @@ function openForm(a, id) {
           return value && value !== [d.type, d.model][i];
         });
       const error = mismatch
-        ? "Device does not match Gate Pass"
+        ? "The device does not match the gate pass."
         : bad.length
           ? "Unmatched or already received: " + bad.join(", ")
           : new Set(values).size !== values.length
-            ? "Duplicate serial"
+            ? "Duplicate serial number"
             : values.length > d.qty - d.received
-              ? "Too many serials"
+              ? "Too many serial numbers"
               : "";
       input.setCustomValidity(error);
       $("#matchStatus").textContent =
-        error || values.length + " serials entered";
+        error || values.length + (values.length === 1 ? " serial number entered" : " serial numbers entered");
       $("#matchStatus").className = error ? "danger" : "chip";
     };
     input.oninput = checkMatch;
@@ -2292,7 +2319,7 @@ async function documentPrint(a, id) {
     x = (gate ? deliveries() : challans()).find((x) => x.id === id),
     m = data.models.find((y) => y.model === x.model);
   paper.innerHTML = (
-    gate ? ["Gate Pass"] : ["University Copy", "Received Copy", "Office Copy"]
+    gate ? ["Gate Pass"] : ["University Copy", "Recipient Copy", "Office Copy"]
   )
     .map(
       (copy) =>
@@ -2324,9 +2351,9 @@ async function documentPrint(a, id) {
         esc(gate ? x.actor : x.engineer) +
         "<br>Designation: " +
         esc(gate ? x.role : x.designation) +
-        "<br>Cell: " +
+        "<br>Phone: " +
         esc(x.phone) +
-        "</div><div>________________________<br>Customer/Client Signature<br>Name:<br>Designation:<br>Cell:</div></footer>" +
+        "</div><div>________________________<br>Recipient Signature<br>Name:<br>Designation:<br>Phone:</div></footer>" +
         (gate
           ? ""
           : "<p class=received>Received By: " + esc(x.actor) + "</p>") +
@@ -2352,13 +2379,13 @@ function totals(rows) {
   }
   return (
     rows.length +
-    " entries · " +
+    (rows.length === 1 ? " entry · " : " entries · ") +
     ["Completed", "Ongoing", "Pending"]
       .map((k) => rows.filter((x) => x.status === k).length + " " + k)
       .join(" · ") +
     " · " +
     Object.entries(milliseconds)
-      .map(([k, v]) => k + " " + durationText(v, v % 60000 !== 0))
+      .map(([k, v]) => displayTerm(k) + " " + durationText(v, v % 60000 !== 0))
       .join(" · ")
   );
 }
@@ -2437,7 +2464,7 @@ function reports(store) {
       k,
       k === "model"
         ? models().map((key) => [key, modelLabel(key)])
-        : [...new Set(rows.map((x) => x[k]).filter(Boolean))],
+        : [...new Set(rows.map((x) => x[k]).filter(Boolean))].map((v) => [v, ["type", "status"].includes(k) ? displayTerm(v) : v]),
       filters[k],
       true,
       k === "actor" ? "Employee" : title(k),
@@ -2494,9 +2521,7 @@ function reports(store) {
       " · " +
       basis +
       " · " +
-      (from || "All") +
-      " – " +
-      (to || "present") +
+      (!from && !to ? "All dates" : (from || "Start") + " – " + (to || "present")) +
       " · Generated " +
       time() +
       " Dhaka",
@@ -2586,7 +2611,7 @@ function stockLedger(query = "") {
     const item = catalogue.get(entry.model);
     const row = {
       ...entry,
-
+      condition: displayTerm(entry.condition),
       type: item?.type,
       brand: item?.brand,
       model: item?.modelName || entry.model,
@@ -2690,7 +2715,7 @@ function searchRows(value) {
   }
   $("#searchMessage").textContent = query
     ? count
-      ? count + " matches"
+      ? count + (count === 1 ? " match" : " matches")
       : "No matches found."
     : "";
 }
@@ -2848,7 +2873,7 @@ document.onsubmit = async (e) => {
       if (b.mode === "Submit" && !b.receiverId)
         throw Error("Select the NMSS receiver at the destination.");
       if (b.mode === "Submit" && !b.approver)
-        throw Error("Select a Manager to submit, or save a draft.");
+        throw Error("Select a manager to submit this requisition, or save it as a draft.");
       const uploads = fd.getAll("docs").filter((file) => file.size);
       delete b.docs;
       if (
@@ -2927,7 +2952,7 @@ document.onsubmit = async (e) => {
     if (action === "register" || action === "forgot")
       alert(
         action === "register"
-          ? "Registration pending administrator approval."
+          ? "Your registration is awaiting approval from an administrator."
           : "If the account matches, an administrator will review your request.",
       );
     auth = "login";

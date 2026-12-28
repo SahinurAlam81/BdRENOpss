@@ -825,3 +825,20 @@ dialog:has(.reqSheet) {
   background: #e4f3ef;
   color: #075c4b;
 }
+
+/* Keep longer instructions and validation messages readable on small screens. */
+.auth p, dialog small, dialog output, .box p {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.auth .eyebrow {
+  letter-spacing: 0.06em;
+  font-size: 15px;
+}
+:focus-visible {
+  outline: 3px solid #148473;
+  outline-offset: 2px;
+}
+aside :focus-visible {
+  outline-color: #3ee0ce;
+}

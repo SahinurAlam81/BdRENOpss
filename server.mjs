@@ -92,7 +92,7 @@ function api(s, b, key, res) {
       photo
         ? "JPG or PNG up to 1 MB"
         : imageOnly
-          ? "Device picture must be JPG or PNG up to 5 MB"
+          ? "Upload a JPG or PNG device picture of up to 5 MB."
           : "JPG, PNG or PDF up to 5 MB",
     );
     const k = token();
@@ -139,7 +139,7 @@ function api(s, b, key, res) {
       ),
       "Username or email already registered",
     );
-    check(b.password === b.confirm, "Passwords differ");
+    check(b.password === b.confirm, "The passwords do not match.");
     s.users.push({
       ...f,
       id: ++s.lastUserId,
@@ -351,12 +351,12 @@ function api(s, b, key, res) {
       me: { ...clean(u), signature: u.signature, canRequest, canStock },
       workflow: admin
         ? [
-            "Admin · Activate staff and assign a station, supervisor and schedule.",
-            "Authorized staff · Submit equipment lines and supporting documents. Stock entry requires a separate permission.",
+            "Admin · Activate staff and assign a station, supervisor, and schedule.",
+            "Authorized staff · Submit equipment lines and supporting documents. Adding stock requires separate permission.",
             "Manager → GM → Procurement · Final approval reserves matching stock.",
             "Procurement · Final approval generates a Gate Pass for each equipment line.",
-            "NMSS · Verify the equipment type, model and serials to dispatch, receive and print the challan.",
-            "NMSS · Print three challan copies and upload the signed copy. Stock stays unchanged.",
+            "NMSS · Check the equipment type, model, and serial numbers. Attach a device photo, confirm receipt, and print the challan.",
+            "NMSS · Upload the signed copy of the challan. This step does not change the stock balance.",
             "All staff · Record work and review logged hours in Reports.",
           ]
         : undefined,
@@ -485,7 +485,7 @@ function api(s, b, key, res) {
     .toUpperCase()
     .split(/[\s,]+/)
     .filter(Boolean);
-  check(new Set(serials).size === serials.length, "Repeated serial");
+  check(new Set(serials).size === serials.length, "Duplicate serial number");
   // Existing ledger records use model as their stable catalogue key.
   // Keep those keys intact and disambiguate new variants only.
   const known = (key) => s.models.some((x) => x.model === key);
@@ -502,7 +502,7 @@ function api(s, b, key, res) {
         normalize(x.type) === normalize(item.type),
     );
     if (match) {
-      check(a !== "model", "This model, brand and type already exist");
+      check(a !== "model", "This combination of model, brand, and type already exists.");
       return match.model;
     }
     const name = sameName[0]?.modelName || sameName[0]?.model || item.model;
@@ -528,7 +528,7 @@ function api(s, b, key, res) {
         check(
           password(b.current, u.hash.slice(0, 64)) === u.hash &&
             b.password === b.confirm,
-          "Check passwords",
+          "Check your current password and confirm that the new passwords match.",
         );
         u.hash = password(b.password);
       }
@@ -579,7 +579,7 @@ function api(s, b, key, res) {
           (user(b.supervisor)?.active && Number(b.supervisor) !== x.id),
       );
       const schedule = fields("start", "end", "date");
-      check(schedule.start < schedule.end, "Invalid shift");
+      check(schedule.start < schedule.end, "The shift must end after it starts.");
       x.schedule = x.schedule
         .filter((z) => z.date !== b.date)
         .concat({ ...schedule, off: b.off })
@@ -694,13 +694,13 @@ function api(s, b, key, res) {
       } else {
         check(
           note.trim() && valid(qty) && known(model),
-          "Select a catalogue model, positive quantity and correction reason",
+          "Select a catalogue model, enter a positive quantity, and give a reason for the correction.",
         );
         check(
           serials.length <= 100 &&
             serials.length <= qty &&
             (old.qty > 0 || !serials.length),
-          "Check serial count",
+          "Check the number of serial numbers.",
         );
         location =
           b.location === undefined ? old.location : fields("location").location;
@@ -807,7 +807,7 @@ function api(s, b, key, res) {
         !serials.some((z) =>
           [...s.stock, ...s.challans].some((y) => y.serials.includes(z)),
         ),
-        "Serial already recorded",
+        "This serial number is already recorded.",
       );
       s.stock.push({
         ...stamp,
@@ -853,7 +853,7 @@ function api(s, b, key, res) {
         check(
           !ids.length ||
             (ids.length === +qty && new Set(ids).size === ids.length),
-          "Supply one unique serial per unit or leave blank",
+          "Enter one unique serial number per unit or leave the field blank.",
         );
         return {
           ...s.models.find((m) => m.model === model),
@@ -864,7 +864,7 @@ function api(s, b, key, res) {
       });
       check(
         new Set(lines.map((l) => l.model)).size === lines.length,
-        "Combine duplicate models",
+        "Combine duplicate models into one equipment line.",
       );
       if (id)
         check(
@@ -969,7 +969,7 @@ function api(s, b, key, res) {
       check(
         ["Approve", "Return", "Reject"].includes(b.decision) &&
           (note.trim() || b.decision === "Approve"),
-        "Enter a decision reason",
+        "Enter a reason for your decision.",
       );
       signature();
       if (b.decision === "Approve")
@@ -984,7 +984,7 @@ function api(s, b, key, res) {
         );
         check(
           activeReceiver(r.receiverId, r.station),
-          "Ask Admin to assign an active NMSS at this station before issuing the Gate Pass",
+          "Ask an administrator to assign an active NMSS receiver at this station before issuing the gate pass.",
         );
         const extra = Array.isArray(b.gateSerials) ? [...b.gateSerials] : [];
         for (const line of r.lines) {
@@ -1080,7 +1080,7 @@ function api(s, b, key, res) {
       }
       check(
         valid(qty) && qty <= d.qty - d.received && qty === serials.length,
-        "Enter one serial per received unit",
+        "Enter one serial number for each unit received.",
       );
       if (d.gate)
         check(
@@ -1107,7 +1107,7 @@ function api(s, b, key, res) {
           .flatMap((y) => y.serials)
           .filter((z) => !used.has(z)).length <=
           stock.find((y) => y.model === d.model).balance - qty,
-        "Check known stock serials",
+        "Check the serial numbers against the inventory.",
       );
       if (d.from) {
         const rows = s.stock.filter(
@@ -1125,7 +1125,7 @@ function api(s, b, key, res) {
           "Check serials at " + d.from,
         );
       }
-      check(b.file, "Attach a device or box picture");
+      check(b.file, "Attach a picture of the device or its box.");
       const devicePicture = file(false, b.file, true);
       d.received += qty;
       const q = req(d.req);
@@ -1161,7 +1161,7 @@ function api(s, b, key, res) {
     case "sign":
       check(ownReceipt(c) && !c.signed);
       c.signed = file();
-      check(c.signed, "Attach signed copy");
+      check(c.signed, "Attach the signed copy of the challan.");
       c.upload = stamp;
       if (
         req(c.req).lines.every((l) => l.sent === l.qty) &&
@@ -1242,7 +1242,7 @@ function api(s, b, key, res) {
       if (conflict)
         check(
           false,
-          "Time overlaps with " +
+          "This time overlaps with " +
             conflict.title +
             " (" +
             conflict.start.replace("T", " ") +
@@ -1254,7 +1254,7 @@ function api(s, b, key, res) {
         old?.date === date
           ? old.schedule
           : u.schedule.find((y) => y.date <= date);
-      check(schedule, "No assigned schedule for this date");
+      check(schedule, "No work schedule is assigned for this date.");
       const off = schedule.off?.includes(
         new Date(f.start).toLocaleString("en-US", { weekday: "short" }),
       );
@@ -1271,8 +1271,14 @@ function api(s, b, key, res) {
             : f.end <= start || f.start >= end
               ? "Over Duty"
               : "Split regular and extra hours";
-      const warning =
-        expected !== f.type ? "Schedule suggests: " + expected : "";
+      const suggestedType = {
+        "Over Duty": "Overtime",
+        "Duty Time": "Regular hours",
+        "Off Day": "Day off",
+      }[expected];
+      const warning = expected === f.type ? "" : suggestedType
+        ? "Your schedule suggests " + suggestedType
+        : "Enter regular hours and overtime separately";
       if (warning && !b.accept) return { warning };
       const n = id || s.work.length + 1;
       s.work[n - 1] = {
@@ -1340,7 +1346,7 @@ createServer(async (req, res) => {
         t = attempts.get(ip);
       if (!t || t.end < Date.now())
         attempts.set(ip, { end: Date.now() + 60000, n: 1 });
-      else check(++t.n <= 30, "Try again in one minute");
+      else check(++t.n <= 30, "Too many attempts. Try again in one minute.");
     }
     db.exec("begin immediate");
     const state = JSON.parse(db.prepare("select data from state").get().data);
@@ -1366,7 +1372,7 @@ createServer(async (req, res) => {
     if (db.isTransaction) db.exec("rollback");
     res.statusCode = 400;
     res.end(
-      JSON.stringify({ error: e.name === "Error" ? e.message : "Check input" }),
+      JSON.stringify({ error: e.name === "Error" ? e.message : "Check the information you entered." }),
     );
   }
 }).listen(process.env.PORT || 3000, "127.0.0.1");
