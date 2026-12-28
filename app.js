@@ -1559,24 +1559,62 @@ function updateLines(changed) {
       picker.hidden = !item?.serials.length;
     }
     let ids = serial.value.toUpperCase().split(/[\s,]+/).filter(Boolean);
-    if (changed?.type === "checkbox") {
+    const bulk = picker.querySelector('[data-a="selectSerials"]');
+    const query = search.value.trim().toUpperCase();
+    const limit = Math.min(100, item?.available || 0);
+    const matches = (item?.serials || []).filter((id) => id.includes(query));
+    const selected = new Set(ids);
+    if (changed === bulk) {
+      const matching = new Set(matches);
+      if (matches.every((id) => selected.has(id)) || ids.length >= limit) {
+        ids = ids.filter((id) => !matching.has(id));
+        for (const id of matching) selected.delete(id);
+      } else {
+        for (const id of matches) {
+          if (ids.length >= limit) break;
+          if (!selected.has(id)) {
+            ids.push(id);
+            selected.add(id);
+          }
+        }
+      }
+      serial.value = ids.join(", ");
+    } else if (changed?.type === "checkbox") {
       ids = ids.filter((id) => id !== changed.value);
-      if (changed.checked) ids.push(changed.value);
+      selected.delete(changed.value);
+      if (changed.checked) {
+        ids.push(changed.value);
+        selected.add(changed.value);
+      }
       serial.value = ids.join(", ");
     }
-    const selected = new Set(ids);
-    const query = search.value.trim().toUpperCase();
-    let matches = 0, picked = 0;
-    for (const check of list.querySelectorAll("input")) {
+    const remaining = matches.filter((id) => !selected.has(id)).length;
+    const room = Math.max(0, limit - ids.length);
+    const clear = matches.length > remaining && (!remaining || !room);
+    bulk.disabled = !matches.length || (!clear && !room);
+    bulk.textContent = clear ? (query ? "Clear matches" : "Clear All")
+      : remaining > room ? "Select up to " + limit
+      : query ? "Select All matches" : "Select All";
+    const checks = Array.from(list.querySelectorAll("input"));
+    let picked = 0;
+    for (const check of checks) {
       check.checked = selected.has(check.value);
       if (check.checked) picked++;
-      check.disabled = !check.checked && ids.length >= Math.min(100, item.available);
+      check.disabled = !check.checked && !room;
       check.parentElement.hidden = !check.value.includes(query);
-      if (!check.parentElement.hidden) matches++;
     }
+    // Keep checked options together at the top and preserve keyboard focus.
+    const ordered = checks.filter((x) => x.checked).concat(checks.filter((x) => !x.checked));
+    if (ordered.some((x, i) => x !== checks[i])) {
+      const focused = document.activeElement;
+      list.replaceChildren(...ordered.map((x) => x.parentElement));
+      if (list.contains(focused)) focused.focus({ preventScroll: true });
+    }
+    if (changed === search || changed === serial || changed === bulk || changed?.type === "checkbox")
+      list.scrollTop = 0;
     picker.querySelector("summary").textContent =
       "Serial Number · " + picked + " selected / " + (item?.serials.length || 0) + " available";
-    picker.querySelector("small").hidden = matches > 0;
+    picker.querySelector("small").hidden = matches.length > 0;
     if (ids.length) qty.value = ids.length;
     else if (qty.readOnly) qty.value = "";
     qty.readOnly = !!ids.length;
@@ -1604,6 +1642,7 @@ function line(l = {}) {
     '<output aria-live="polite"></output>' +
     '<details class="serialPicker" hidden><summary></summary>' +
     '<input type="search" aria-label="Search serial numbers" placeholder="Search serial numbers">' +
+    btn("Select All", "selectSerials") +
     '<div class="serialOptions"></div><small hidden>No matching serial numbers</small></details>' +
     f("requestedSerials", "area", l.serials?.join(", "), true, "Serial Number (optional) · paste or edit") +
     f("qty", "number", l.qty) +
@@ -2708,6 +2747,8 @@ document.onclick = async (e) => {
         return await refresh();
       case "close":
         return modal.close();
+      case "selectSerials":
+        return updateLines(e.target);
       case "line":
         $("#lines").insertAdjacentHTML("beforeend", line());
         return updateLines();

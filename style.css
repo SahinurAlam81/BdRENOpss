@@ -810,3 +810,16 @@ dialog:has(.reqSheet) {
 #lines .serialPicker[hidden] {
   display: none;
 }
+.serialPicker button[data-a="selectSerials"] {
+  margin: 8px 0;
+  padding: 7px 12px;
+  font-size: 14px;
+}
+.serialPicker button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+#lines .serialOptions label:has(input:checked) {
+  background: #e4f3ef;
+  color: #075c4b;
+}
